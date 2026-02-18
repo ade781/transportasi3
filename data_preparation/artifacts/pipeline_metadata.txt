@@ -1,0 +1,42 @@
+DATA PREPARATION PIPELINE METADATA
+================================================== 
+
+Version    : 1.0 
+Created at : 2026-02-19 01:56:01 
+Input raw  : tj180.csv 
+Output     : tj180_final.csv 
+
+PIPELINE STEPS:
+ - Step 1: Format Datetime 
+ - Step 2: Impute corridorName 
+ - Step 3: Impute corridorID 
+ - Step 4: Drop Incomplete Transactions 
+ - Step 5: Hour Categorization 
+ - Step 6: Feature Dropping 
+ - Step 7: Feature Encoding 
+ - Step 8: Outlier Handling 
+ - Step 9: Scaling (Min-Max) 
+ - Step 10: Save Artifacts 
+
+FINAL SHAPE:
+  Records: 177131 
+  Columns: 9 
+
+COLUMN NAMES:
+ - corridorName_encoded 
+ - tapInStopsName_encoded 
+ - tapOutStopsName_encoded 
+ - payCardBank_encoded 
+ - payCardSex_encoded 
+ - payAmount 
+ - hour_category_encoded 
+ - weekday_encoded 
+ - trip_duration_min 
+
+ENCODING METHODS:
+  Binary :  payCardSex 
+  Ordinal:  hour_category, weekday 
+  Label  :  payCardBank, corridorName, tapInStopsName, tapOutStopsName 
+
+SCALING: Min-Max [0, 1] applied to all columns 
+OUTLIER: IQR Capping (Winsorization) at 1%-99% 
