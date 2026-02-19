@@ -2,7 +2,7 @@
 # STEP 1: FORMAT DATETIME
 # ===================================================================
 # Deskripsi:
-#   - Parse kolom tapInTime dan tapOutTime dari format string 
+#   - Parse kolom tapInTime dan tapOutTime dari format string
 #     (m/d/Y H:M) menjadi Date dan Time terpisah
 #   - Konversi waktu ke format 24 jam
 #   - Hapus kolom tapInTime dan tapOutTime original
@@ -12,13 +12,13 @@ library(dplyr)
 library(lubridate)
 library(readr)
 
-cat(paste0(rep("=", 72), collapse=""), "\n")
+cat(paste0(rep("=", 72), collapse = ""), "\n")
 cat("STEP 1: FORMAT DATETIME\n")
-cat(paste0(rep("=", 72), collapse=""), "\n\n")
+cat(paste0(rep("=", 72), collapse = ""), "\n\n")
 
 # Input dan output files
 input_file <- "tj180.csv"
-output_file <- "tj180_step1.csv"
+output_file <- "data_preparation/csv_outputs/step1.csv"
 
 # Load data
 cat("Loading raw data from:", input_file, "\n")
@@ -39,13 +39,13 @@ data_processed <- data %>%
     tapInDateTime = as.POSIXct(tapInTime, format = "%m/%d/%Y %H:%M", tz = "UTC"),
     tapInDate = as.Date(tapInDateTime, tz = "UTC"),
     tapInTime_24h = format(tapInDateTime, "%H:%M:%S", tz = "UTC"),
-    
+
     # Parse tapOutTime - tanpa timezone conversion
     tapOutDateTime = as.POSIXct(tapOutTime, format = "%m/%d/%Y %H:%M", tz = "UTC"),
     tapOutDate = as.Date(tapOutDateTime, tz = "UTC"),
     tapOutTime_24h = format(tapOutDateTime, "%H:%M:%S", tz = "UTC")
   ) %>%
-  select(-c(tapInDateTime, tapOutDateTime, tapInTime, tapOutTime))  # Remove temp & original columns
+  select(-c(tapInDateTime, tapOutDateTime, tapInTime, tapOutTime)) # Remove temp & original columns
 
 cat("Datetime parsing completed!\n\n")
 
@@ -66,10 +66,12 @@ cat("- Processed columns:", ncol(data_processed), "\n")
 cat("- New columns added: tapInDate, tapInTime_24h, tapOutDate, tapOutTime_24h\n")
 cat("- Removed columns: tapInTime, tapOutTime\n")
 cat("- Total records:", nrow(data_processed), "\n")
-cat("\nDate range: ", 
-    as.character(min(data_processed$tapInDate, na.rm = TRUE)), " to ",
-    as.character(max(data_processed$tapInDate, na.rm = TRUE)), "\n")
+cat(
+  "\nDate range: ",
+  as.character(min(data_processed$tapInDate, na.rm = TRUE)), " to ",
+  as.character(max(data_processed$tapInDate, na.rm = TRUE)), "\n"
+)
 
-cat("\n", paste0(rep("=", 72), collapse=""), "\n")
+cat("\n", paste0(rep("=", 72), collapse = ""), "\n")
 cat("STEP 1 COMPLETED\n")
-cat(paste0(rep("=", 72), collapse=""), "\n")
+cat(paste0(rep("=", 72), collapse = ""), "\n")

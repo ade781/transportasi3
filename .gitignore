@@ -1,0 +1,74 @@
+# ====================================================================
+# .gitignore — TransJakarta Trip Pattern Analysis
+# ====================================================================
+
+# --- DATA FILES (Large) ---
+*.csv
+*.rds
+*.RDS
+*.RData
+*.rda
+
+# --- ROOT LEVEL FILES ---
+tj180*.csv
+
+# --- DATA PREPARATION ---
+data_preparation/csv_outputs/
+data_preparation/artifacts/
+
+# --- GMM ANALYSIS ---
+gmm/gmm_*.csv
+gmm/*.rds
+gmm/*.RDS
+gmm/*.pdf
+
+# --- ARM ANALYSIS ---
+arm/arm_*.csv
+arm/arm_*.rds
+arm/arm_*.RDS
+arm/*.pdf
+arm/*.txt
+
+# --- VISUALIZATION ---
+visualisasi/*/*.csv
+visualisasi/*/*.pdf
+visualisasi/*/*.png
+visualisasi/*/*.jpg
+
+# --- R TEMPORARY FILES ---
+.Rhistory
+.Rapp.history
+.Rproj.user/
+*.Rproj
+.RData
+.Ruserdata
+
+# --- IDE & EDITOR ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# --- OS FILES ---
+.Thumbs.db
+.directory
+
+# --- TEMP & LOG ---
+*.log
+*.tmp
+temp/
+tmp/
+
+# --- PYTHON (if applicable) ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- KEEP THESE (R Scripts) ---
+!*.r
+!*.R

@@ -1,0 +1,92 @@
+=== GMM CLUSTER SUMMARY (SOFT CLUSTERING) ===
+Date: 2026-02-20 02:02:09
+Model: VVI
+Clusters (G): 15
+BIC: -251829.07
+Log-likelihood: -125290.55
+Records: 162719
+
+--- Soft Clustering Info ---
+GMM outputs posterior probabilities P(cluster_k | x_i) for each observation.
+The hard assignment (cluster column) = argmax of posterior probabilities.
+Mean max posterior prob: 0.9194
+Confident (max_prob > 0.9): 121930 (74.9%)
+Uncertain (max_prob < 0.5): 1232 (0.8%)
+
+--- Cluster Distribution ---
+
+Cluster 1: 18357 records (11.3%)
+  tapIn_hour      : mean=-0.809, sd=0.080
+  tapOut_hour     : mean=-0.784, sd=0.093
+  duration_minutes: mean=-0.061, sd=1.010
+
+Cluster 2: 8305 records (5.1%)
+  tapIn_hour      : mean=-0.543, sd=0.074
+  tapOut_hour     : mean=-0.599, sd=0.070
+  duration_minutes: mean=-0.925, sd=0.511
+
+Cluster 3: 12473 records (7.7%)
+  tapIn_hour      : mean=-1.136, sd=0.040
+  tapOut_hour     : mean=-1.184, sd=0.039
+  duration_minutes: mean=-1.080, sd=0.433
+
+Cluster 4: 7534 records (4.6%)
+  tapIn_hour      : mean=+0.118, sd=0.277
+  tapOut_hour     : mean=+0.114, sd=0.276
+  duration_minutes: mean=+0.008, sd=1.136
+
+Cluster 5: 11900 records (7.3%)
+  tapIn_hour      : mean=-1.275, sd=0.044
+  tapOut_hour     : mean=-1.320, sd=0.050
+  duration_minutes: mean=-1.112, sd=0.442
+
+Cluster 6: 12999 records (8.0%)
+  tapIn_hour      : mean=-1.019, sd=0.044
+  tapOut_hour     : mean=-1.063, sd=0.044
+  duration_minutes: mean=-0.985, sd=0.449
+
+Cluster 7: 14304 records (8.8%)
+  tapIn_hour      : mean=+0.762, sd=0.059
+  tapOut_hour     : mean=+0.765, sd=0.071
+  duration_minutes: mean=+0.378, sd=0.751
+
+Cluster 8: 8480 records (5.2%)
+  tapIn_hour      : mean=-1.070, sd=0.079
+  tapOut_hour     : mean=-0.960, sd=0.079
+  duration_minutes: mean=+0.832, sd=0.556
+
+Cluster 9: 12720 records (7.8%)
+  tapIn_hour      : mean=+1.450, sd=0.080
+  tapOut_hour     : mean=+1.424, sd=0.063
+  duration_minutes: mean=+0.342, sd=0.768
+
+Cluster 10: 6680 records (4.1%)
+  tapIn_hour      : mean=+1.260, sd=0.063
+  tapOut_hour     : mean=+1.197, sd=0.062
+  duration_minutes: mean=-0.179, sd=0.449
+
+Cluster 11: 10066 records (6.2%)
+  tapIn_hour      : mean=+0.945, sd=0.047
+  tapOut_hour     : mean=+0.893, sd=0.044
+  duration_minutes: mean=-0.184, sd=0.384
+
+Cluster 12: 7560 records (4.6%)
+  tapIn_hour      : mean=+0.895, sd=0.040
+  tapOut_hour     : mean=+0.957, sd=0.039
+  duration_minutes: mean=+1.146, sd=0.349
+
+Cluster 13: 5466 records (3.4%)
+  tapIn_hour      : mean=+1.215, sd=0.058
+  tapOut_hour     : mean=+1.267, sd=0.055
+  duration_minutes: mean=+1.179, sd=0.345
+
+Cluster 14: 10957 records (6.7%)
+  tapIn_hour      : mean=-0.554, sd=0.092
+  tapOut_hour     : mean=-0.459, sd=0.086
+  duration_minutes: mean=+0.877, sd=0.562
+
+Cluster 15: 14918 records (9.2%)
+  tapIn_hour      : mean=+1.041, sd=0.050
+  tapOut_hour     : mean=+1.057, sd=0.053
+  duration_minutes: mean=+0.656, sd=0.705
+

@@ -1,42 +1,31 @@
-DATA PREPARATION PIPELINE METADATA
-================================================== 
+=== PIPELINE METADATA ===
+Version     : 3.0 (OPSI 1 — ENRICHED)
+Methodology : Simplified temporal feature pipeline
+Target Model: Gaussian Mixture Model (GMM)
 
-Version    : 1.0 
-Created at : 2026-02-19 01:56:01 
-Input raw  : tj180.csv 
-Output     : tj180_final.csv 
+Input       : tj180.csv
+Output      : step7.csv (enriched) + tj180_final.csv (GMM input)
+Records Raw : 189500
+Records Final: 162719
 
-PIPELINE STEPS:
- - Step 1: Format Datetime 
- - Step 2: Impute corridorName 
- - Step 3: Impute corridorID 
- - Step 4: Drop Incomplete Transactions 
- - Step 5: Hour Categorization 
- - Step 6: Feature Dropping 
- - Step 7: Feature Encoding 
- - Step 8: Outlier Handling 
- - Step 9: Scaling (Min-Max) 
- - Step 10: Save Artifacts 
+STEP 7 Output (Enriched, 9 columns): step7.csv
+  Identifiers : transID, payCardID, corridorID, tapInDate
+  Raw Features: tapIn_hour, tapOut_hour, duration_minutes
+  Z-Scored   : tapIn_hour_z, tapOut_hour_z, duration_minutes_z
 
-FINAL SHAPE:
-  Records: 177131 
-  Columns: 9 
+GMM Input (3 Z-scored columns): tj180_final.csv
+  Features: tapIn_hour, tapOut_hour, duration_minutes
+  (these are Z-scored values for GMM clustering)
 
-COLUMN NAMES:
- - corridorName_encoded 
- - tapInStopsName_encoded 
- - tapOutStopsName_encoded 
- - payCardBank_encoded 
- - payCardSex_encoded 
- - payAmount 
- - hour_category_encoded 
- - weekday_encoded 
- - trip_duration_min 
+Pipeline Steps:
+  Step 1 : Format datetime
+  Step 2 : Impute missing
+  Step 3 : Drop incomplete transactions
+  Step 4 : Feature selection (kolom waktu saja)
+  Step 5 : Decimal hour conversion + filter 05:00-22:00
+  Step 6 : Duration calculation & outlier removal
+  Step 7 : Z-score normalization + enriched output
 
-ENCODING METHODS:
-  Binary :  payCardSex 
-  Ordinal:  hour_category, weekday 
-  Label  :  payCardBank, corridorName, tapInStopsName, tapOutStopsName 
-
-SCALING: Min-Max [0, 1] applied to all columns 
-OUTLIER: IQR Capping (Winsorization) at 1%-99% 
+Scaling     : Z-score (mean=0, sd=1)
+Created     : 2026-02-20 00:22:47
+R Version   :4.5.1

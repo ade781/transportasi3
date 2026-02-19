@@ -1,300 +1,338 @@
-# DATA PREPARATION - TRANSPORTASI
+# Data Preparation Pipeline v3.0  
+## Bab 3 — Metodologi & Persiapan Data
 
-Pipeline untuk membersihkan dan mempersiapkan data transportasi publik Jakarta.
+Pipeline pra-pemrosesan untuk segmentasi pola perjalanan penumpang TransJakarta menggunakan **Gaussian Mixture Model (GMM)** dengan pendekatan **temporal feature yang disederhanakan dan rasional**.
 
-## 📁 Struktur File
+---
+
+## 1. Introduksi Metodologi
+
+Penelitian ini menganalisis pola perjalanan penumpang TransJakarta berdasarkan **tiga fitur temporal inti** yang relevan secara operasional:
+
+- **Waktu Keberangkatan** (`tapIn_hour`) — jam masuk desimal (05:00–22:00)
+- **Waktu Kedatangan** (`tapOut_hour`) — jam keluar desimal (05:00–22:00)  
+- **Durasi Perjalanan** (`duration_minutes`) — waktu di bus (0–180 menit)
+
+Pendekatan ini **menghilangkan kompleksitas berlebihan** (sin/cos encoding, frequency table, kategorikal ordinal) dan fokus pada **aspek temporal yang sesuai konteks operasional TransJakarta** (jam kerja 05:00–22:00, bukan siklikal 24 jam).
+
+---
+
+## 2. Pipeline Alur Metodologi
+
+### 2.1 Diagram Alur Data
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    RAW DATA (tj180.csv)                         │
+│               189,500 records × 22 columns                      │
+│  ├─ tapInTime, tapOutTime (format: "4/3/2023 6:53")            │
+│  ├─ corridorID, corridorName (lokasi halte)                    │
+│  ├─ payCardBank, payCardSex (demografi user)                   │
+│  └─ ... (lainnya: payAmount, customerID, etc.)                 │
+└────────────────────┬────────────────────────────────────────────┘
+                     │
+        ┌────────────▼─────────────┐
+        │  STEP 1: Format Datetime  │
+        │  (Parse time strings)     │
+        ├───────────────────────────┤
+        │ Output: step1.csv         │
+        │ 189,500 rows × 24 cols    │
+        └────────────────┬──────────┘
+                         │
+        ┌────────────────▼─────────────┐
+        │  STEP 2: Impute Missing      │
+        │  (Mode per category)         │
+        ├───────────────────────────────┤
+        │ Output: step2.csv            │
+        │ 189,500 rows (filled 13.4K)  │
+        └────────────────┬──────────────┘
+                         │
+        ┌────────────────▼─────────────────────┐
+        │  STEP 3: Drop Incomplete             │
+        │  (Remove: no tapOut stops)           │
+        ├──────────────────────────────────────┤
+        │ Output: step3.csv + tj180_cleaned.csv│
+        │ 177,131 rows (93.5% retained)        │
+        │ ★ CHECKPOINT untuk downstream       │
+        └────────────────┬─────────────────────┘
+                         │
+        ┌────────────────▼──────────────────┐
+        │  STEP 4: Feature Selection       │
+        │  (Keep only temporal + identifier)│
+        ├───────────────────────────────────┤
+        │ Output: step4.csv                │
+        │ Kolom: transID, payCardID,       │
+        │        tapInTime_24h, tapOutTime │
+        │ 177,131 rows × 7 cols            │
+        └────────────────┬──────────────────┘
+                         │
+        ┌────────────────▼──────────────────┐
+        │  STEP 5: Time Transform          │
+        │  (hms → decimal hour)            │
+        │  Filter: 05:00–22:00 only        │
+        ├───────────────────────────────────┤
+        │ Output: step5.csv                │
+        │ tapIn_hour, tapOut_hour (desimal)│
+        │ 162,720 rows (91.9% retained)    │
+        │ ✓ Outside operating hours removed│
+        └────────────────┬──────────────────┘
+                         │
+        ┌────────────────▼──────────────────┐
+        │  STEP 6: Duration Calculation    │
+        │  & Validation                    │
+        ├───────────────────────────────────┤
+        │ Output: step6.csv                │
+        │ duration_min = (out − in) × 60   │
+        │ 162,719 rows (99.9% retained)    │
+        │ ✓ Duration ≤ 0 & > 180 removed   │
+        │ Mean: 70.58 min, SD: 28.18 min  │
+        └────────────────┬──────────────────┘
+                         │
+        ┌────────────────▼──────────────────────┐
+        │  STEP 7: Z-Score Normalization      │
+        │  & Save Final Dataset               │
+        ├──────────────────────────────────────┤
+        │ Output: step7.csv + tj180_final.csv  │
+        │ All features: z = (x − μ) / σ       │
+        │ Result: mean=0, sd=1 all features   │
+        │ 162,719 rows × 3 features           │
+        │ ★★ INPUT UTAMA untuk GMM           │
+        └──────────────┬───────────────────────┘
+                       │
+         ┌─────────────▼──────────────────┐
+         │   FINAL DATASET (GMM-ready)   │
+         │  162,719 trips × 3 features   │
+         │  (Z-scored, normalized)       │
+         └───────────────────────────────┘
+```
+
+### 2.2 Diagram Transformasi Fitur
+
+```
+                FITUR ASLI          OPERASI            FITUR AKHIR
+                ──────────────────────────────────────────────────
+
+tapInTime_24h   08:30:00  ──┐                    
+                            ├─ hms → numeric  ──→ tapIn_hour (8.5)
+                            │   divide / 3600      │
+                            │                      ├─ Z-score
+                            │    Filter 05-22  ──→ tapIn_hour_z
+                            │                      
+                            
+tapOutTime_24h  09:40:00  ──┼─ hms → numeric  ──→ tapOut_hour (9.67)
+                            │   divide / 3600      │
+                            │                      ├─ Z-score
+                            │    Filter 05-22  ──→ tapOut_hour_z
+                            │
+
+tapIn_hour      8.5  ┐                               
+                     ├─ (tapOut − tapIn) × 60
+tapOut_hour     9.67 ┘                          ──→ duration_min (70.2)
+                                                     │
+                    Filter: 0 < dur ≤ 180  ────┤    ├─ Z-score
+                                                     ├─ Remove outliers
+                                                     │
+                                            ──→ duration_min_z
+```
+
+---
+
+## 3. Fitur Final (3 Kolom untuk GMM)
+
+| # | Nama Fitur | Tipe | Jangkauan (Raw) | Jangkauan (Z-scored) | Deskripsi |
+|---|---|---|---|---|---|
+| 1 | `tapIn_hour` | Desimal | 5.00–21.68 | -1.347–1.745 | Jam keberangkatan (05:00–22:00, bukan siklikal) |
+| 2 | `tapOut_hour` | Desimal | 5.33–22.00 | -1.446–1.525 | Jam kedatangan (05:00–22:00, bukan siklikal) |
+| 3 | `duration_minutes` | Desimal | 15–180 | -1.972–3.883 | Durasi perjalanan di bus (menit, outliers removed) |
+
+**Catatan:** Ketiga fitur merupakan representasi **linear** jangka waktu operasional TransJakarta (05:00–22:00), bukan siklikal. Tidak menggunakan sin/cos encoding karena discontinuity malam hari (22:00→05:00) tidak relevan dalam konteks analisis ini.
+
+---
+
+## 4. Deskripsi Langkah-Langkah (Steps 1–7)
+
+### Step 1: Format Datetime
+- **Input:** Kolom `tapInTime`, `tapOutTime` dalam format string "4/3/2023 6:53"
+- **Output:** Kolom `tapInDate`, `tapInTime_24h`, `tapOutDate`, `tapOutTime_24h` (Date + hms objects)
+- **Operasi:** Parsing dengan `lubridate` library
+
+### Step 2: Impute Missing Values
+- **Input:** 189,500 records dengan missing values di corridorName, corridorID
+- **Output:** Same count, filled dengan mode per kategori (median imputation untuk nominal)
+- **Operasi:** Mode imputation strategis untuk menjaga relasi logical antar field
+
+### Step 3: Drop Incomplete Transactions
+- **Input:** 189,500 cleaned records
+- **Output:** 177,131 records (12,369 dropped = 6.5%)
+- **Kriteria drop:** Transaksi tanpa informasi `tapOutStops` (tidak selesai tap-out)
+- **Artifact:** Checkpoint `tj180_cleaned.csv` disimpan untuk auditability
+
+### Step 4: Feature Selection
+- **Input:** 177,131 records × 24 kolom (hasil Step 3)
+- **Output:** 177,131 records × 7 kolom (hanya temporal + identifier kecil)
+- **Kolom dikeep:** `transID`, `payCardID`, `corridorID`, `tapInDate`, `tapOutDate`, `tapInTime_24h`, `tapOutTime_24h`
+- **Alasan:** GMM adalah model unsupervised berbasis fitur kontinu numerik; metadata dan categorical tidak berkontribusi pada clustering temporal
+
+### Step 5: Time Transform (Decimal Hour Conversion)
+- **Input:** 177,131 records with `tapInTime_24h`, `tapOutTime_24h` (hms class)
+- **Output:** 162,720 records × 7 kolom (operasional hours only)
+- **Konversi:** 
+  - `tapIn_hour = as.numeric(tapInTime_24h) / 3600` 
+  - `tapOut_hour = as.numeric(tapOutTime_24h) / 3600`
+- **Filter:** Hanya transaksi dalam jam operasional TransJakarta (05:00–22:00)
+  - Dropped: 14,411 rows (8.1%) di luar jam operasional
+- **Justifikasi:** TransJakarta hanya beroperasi 05:00–22:00; representasi linear cukup, tidak perlu cyclic encoding
+
+### Step 6: Duration Calculation & Outlier Removal
+- **Input:** 162,720 records
+- **Output:** 162,719 records (1 row outlier dropped)
+- **Kalkulasi:** `duration_minutes = (tapOut_hour − tapIn_hour) × 60`
+- **Validasi & pembersihan:**
+  - Drop `duration ≤ 0` (tap-out sebelum tap-in → data error)
+  - Drop `duration > 180` (>3 jam → kemungkinan lupa tap-out)
+  - Dropped: 1 outlier total
+- **Distribusi akhir:** mean=70.58 min, median=69 min, sd=28.18 min
+
+### Step 7: Z-Score Normalization & Save
+- **Input:** 162,719 records × 7 kolom
+- **Output:** 162,719 records × 3 kolom (final GMM input)
+- **Fitur:** Hanya ketiga fitur numerik ternormalisasi
+- **Normalisasi:** Z-score untuk setiap fitur
+  - Formula: $z_i = \frac{x_i - \mu}{\sigma}$
+  - Hasil: mean=0, sd=1 untuk semua 3 fitur
+- **Justifikasi Z-score (bukan Min-Max):**
+  - GMM optimal dengan fitur terdistribusi normal dan zscore-normalized
+  - Parameter initialization lebih stabil pada nilai mean-centered
+- **Artifacts saved:**
+  - `csv_outputs/step7.csv` — dataset final untuk downstream
+  - `tj180_final.csv` — copy di root level (GMM input utama)
+  - `artifacts/scaling_params.rds` — μ, σ per fitur (untuk inverse transform)
+  - `artifacts/pipeline_metadata.txt` — dokumentasi pipeline
+
+---
+
+## 5. Data Quality & Retention Metrics
+
+| Tahap | Rows | Persen | Alasan Drop |
+|---|---|---|---|
+| **Raw (tj180.csv)** | 189,500 | 100.0% | — |
+| **After Step 2 (Impute)** | 189,500 | 100.0% | Filled, no drop |
+| **After Step 3 (Incomplete)** | 177,131 | 93.5% | No tapOutStops (12,369) |
+| **After Step 5 (Op. Hours)** | 162,720 | 85.9%* | Outside 05:00–22:00 (14,411) |
+| **After Step 6 (Duration)** | 162,719 | 85.9% | dur>180 & dur≤0 (1) |
+| **Final (Step 7, Z-scored)** | **162,719** | **85.9%** | ✓ Ready for GMM |
+
+*Persentase dihitung dari raw (189,500).
+
+---
+
+## 6. Struktur File Output
 
 ```
 data_preparation/
-├── run_all.r                           # Master script - jalankan ini untuk semua step
-├── step_1_format_datetime.r            # 📅 Parse & format tanggal/waktu
-├── step_2_impute_corridorname.r        # 🔧 Impute missing corridorName
-├── step_3_impute_corridorid.r          # 🔧 Impute missing corridorID
-├── step_4_drop_incomplete_transactions.r # ✂️ Drop incomplete transactions
-├── step_5_hour_categorization.r        # ⏰ Buat temporal features
-├── step_6_feature_dropping.r           # 🗑️  Drop kolom tidak perlu
-├── step_7_feature_encoding.r           # 🔢 Encode categorical → numeric
-├── check_missing_values.r              # 🔍 Utility check missing values
-└── README.md                           # 📖 Dokumentasi (file ini)
+├── csv_outputs/
+│   ├── step1.csv         ← 189,500 rows × 24 cols (formatted datetime)
+│   ├── step2.csv         ← 189,500 rows (imputed missing)
+│   ├── step3.csv         ← 177,131 rows (incomplete dropped)
+│   ├── step4.csv         ← 177,131 rows × 7 cols (feature selected)
+│   ├── step5.csv         ← 162,720 rows × 7 cols (decimal hour)
+│   ├── step6.csv         ← 162,719 rows × 7 cols (duration + validation)
+│   └── step7.csv         ← 162,719 rows × 3 cols (Z-normalized final)
+│
+├── artifacts/
+│   ├── scaling_params.rds       ← μ,σ per feature (R object)
+│   ├── pipeline_metadata.txt    ← Human-readable metadata
+│   └── pipeline_metadata.rds    ← Full metadata (R object)
+│
+├── step_1_format_datetime.r     ← R script
+├── step_2_impute_missing.r
+├── step_3_drop_incomplete.r
+├── step_4_feature_selection.r
+├── step_5_time_transform.r
+├── step_6_duration.r
+├── step_7_normalize.r
+└── run_all.r                    ← Master orchestrator
 ```
 
-## 🚀 Cara Menjalankan
-
-### Opsi 1: Jalankan Semua Step (Recommended)
-```r
-# Dari folder root (transportasi3/)
-source("data_preparation/run_all.r")
-```
-
-### Opsi 2: Jalankan Step Individual (untuk debug)
-```r
-# Pastikan berada di folder root
-setwd("c:/Users/ad/OneDrive/Dokumen/ad/COBA/transportasi3")
-
-# Jalankan step by step
-source("data_preparation/step_1_format_datetime.r")
-source("data_preparation/step_2_impute_corridorname.r")
-source("data_preparation/step_3_impute_corridorid.r")
-source("data_preparation/step_4_drop_incomplete_transactions.r")
-source("data_preparation/step_5_hour_categorization.r")
-source("data_preparation/step_6_feature_dropping.r")
-source("data_preparation/step_7_feature_encoding.r")
-```
-
-### Opsi 3: Check Missing Values (tanpa melanjutkan)
-```r
-# Hanya untuk analisis missing values, tidak modifikasi data
-source("data_preparation/check_missing_values.r")
-```
-
-## 📊 Detail Setiap Step
-
-### Step 1: Format Datetime
-**Input:** `tj180.csv`  
-**Output:** `tj180_step1.csv`
-
-**Proses:**
-- Parse kolom `tapInTime` dan `tapOutTime` (format: "m/d/Y H:M")
-- Pisahkan menjadi 2 kolom: Date dan Time
-- Konversi waktu ke format 24 jam
-- Hapus kolom original
-
-**Kolom baru:**
-- `tapInDate` - Tanggal tap-in (Date)
-- `tapInTime_24h` - Waktu tap-in format 24-jam (HH:MM:SS)
-- `tapOutDate` - Tanggal tap-out (Date)
-- `tapOutTime_24h` - Waktu tap-out format 24-jam (HH:MM:SS)
-
-**Kolom dihapus:**
-- `tapInTime`, `tapOutTime`
-
 ---
 
-### Step 2: Impute corridorName
-**Input:** `tj180_step1.csv`  
-**Output:** `tj180_step2.csv`
+## 7. Eksekusi Pipeline
 
-**Metode:** Lookup/Join-based Imputation  
-**Strategi:** Mode-based (nilai paling sering muncul)
-
-**Proses:**
-- Identifikasi missing values pada `corridorName`
-- Group by `tapInStops`
-- Ambil `corridorName` yang paling sering muncul per group
-- Fill missing values dengan mapping tersebut
-
-**Hasil:**
-- ~13,500 missing values terisi
-- Success rate: ~99.5%
-
----
-
-### Step 3: Impute corridorID
-**Input:** `tj180_step2.csv`  
-**Output:** `tj180_cleaned.csv` ✅ (Final output)
-
-**Metode:** Lookup/Join-based Imputation  
-**Strategi:** Mode-based (nilai paling sering muncul)
-
-**Proses:**
-- Identifikasi missing values pada `corridorID`
-- Group by `corridorName`
-- Ambil `corridorID` yang paling sering muncul per group
-- Fill missing values dengan mapping tersebut
-
-**Hasil:**
-- ~7,000 missing values terisi
-- Success rate: ~99.6%
-
----
-
-### Step 4: Drop Incomplete Transactions
-**Input:** `tj180_step3.csv`  
-**Output:** `tj180_step4.csv`
-
-**Metode:** Filtering/Dropping rows
-
-**Proses:**
-- Identifikasi incomplete transactions (missing tapOutStops)
-- Verifikasi pattern: jika tapOutStops kosong → seluruh tapOut columns kosong
-- Drop dengan semua rows yang punya missing tapOutStops
-
-**Rationale:**
-- Structural missing: tidak ada random missing, tapi complete absence dari tap-out record
-- Jika tapOut kosong, data incomplete dan tidak bisa dianalisis untuk full customer journey
-- Hanya keep complete transactions untuk analisis yang meaningful
-
-**Hasil:**
-- Incomplete transactions identified: 12,369 (6.53%)
-- Incomplete transactions dropped: 12,369
-- Final retained records: 177,131 (93.47% retention rate)
-
----
-
-### Step 5: Hour Categorization & Temporal Features
-**Input:** `tj180_step4.csv`  
-**Output:** `tj180_step5.csv` (lebih dikenal sebagai `tj180_cleaned.csv`)
-
-**Proses:**
-- Kategorisasi jam menjadi 4 periode: Pagi (05-09), Siang (09-14), Sore (14-18), Malam (18-22)
-- Ekstraksi hari dalam minggu (Monday-Sunday) dari tapInDate
-- Klasifikasi tipe hari: Weekday atau Weekend
-- Hitung trip duration dalam menit dengan validasi: hanya jika same day
-
-**Kolom baru:**
-- `hour_category` - Kategori waktu (Pagi/Siang/Sore/Malam) - text
-- `weekday` - Hari dalam seminggu (Monday-Sunday) - text
-- `day_type` - Jenis hari (Weekday/Weekend) - text
-- `trip_duration_min` - Durasi perjalanan dalam menit - numeric
-
-**Hasil:**
-- 4 periode waktu yang balanced
-- Distribution weekday/weekend sesuai kalender
-- Trip duration valid hanya untuk same-day trips
-
----
-
-### Step 6: Feature Dropping 🗑️
-**Input:** `tj180_cleaned.csv` (dari Step 5)  
-**Output:** `tj180_dropped.csv`
-
-**Tujuan:**
-- Identifikasi dan DROP kolom yang tidak perlu untuk modeling
-- Fokus pada kolom relevan untuk GMM passenger segmentation
-- Mengurangi dimensionalitas data
-
-**Kolom yang DIKEEP (13 kolom):**
-- **Route**: `corridorID`, `corridorName`, `direction`, `tapInStopsName`, `tapOutStopsName`
-- **Payment**: `payCardBank`, `payCardSex`, `payAmount`
-- **Temporal**: `hour_category`, `weekday`, `day_type`
-- **Journey**: `trip_duration_min`
-
-**Kolom yang DIDROP:**
-- Identifiers: `transID`, `payCardID`, `payCardName` (PII, terlalu unique)
-- Raw datetime: `tapInDate`, `tapInTime_24h`, `tapOutDate`, `tapOutTime_24h` (sudah extract)
-- Stop codes: `tapInStops`, `tapOutStops` (gunakan names saja)
-- Sequences: `stopStartSeq`, `stopEndSeq` (tidak perlu)
-- Coordinates: semua `*Lat`, `*Lon` (optional)
-- Personal: `payCardBirthDate` (sparse)
-
-**Hasil:**
-- Original 26 columns → Dropped 13 columns → Keep 13 columns
-- Data tetap 177,131 rows
-- Focus: behavioral dan route features
-
----
-
-### Step 7: Feature Encoding 🔢
-**Input:** `tj180_dropped.csv` (dari Step 6)  
-**Output:** `tj180_encoded.csv` ✅ **FINAL - READY FOR MODELING**
-
-**Tujuan:**
-- Convert semua categorical columns ke numeric
-- Siap untuk algorithms ML (GMM, clustering, dll)
-- Ensure konsistensi encoding
-
-**Encoding Methods:**
-
-| Kolom | Tipe | Mapping |
-|-------|------|---------|
-| `payCardSex` | Binary | M=0, F=1 |
-| `day_type` | Binary | Weekday=0, Weekend=1 |
-| `hour_category` | Ordinal | Pagi=1, Siang=2, Sore=3, Malam=4 |
-| `weekday` | Ordinal | Monday=1, ..., Sunday=7 |
-| `payCardBank` | Label | 1, 2, 3, ... (alphabetical) |
-| `corridorName` | Label | 1, 2, 3, ... (alphabetical) |
-| `direction` | Label | Numeric (0 atau 1) |
-| `tapInStopsName` | Label | 1, 2, 3, ... |
-| `tapOutStopsName` | Label | 1, 2, 3, ... |
-
-**Output Format:**
-- Total 13 columns (semua numeric)
-- Ready untuk GMM dan clustering algorithms
-- No missing values
-- Fully encoded
-
----
-
-## 📈 Summary Pipeline
-
-| Metrik | Value |
-|--------|-------|
-| **Raw Data Records** | 189,500 |
-| **Final Encoded Records** | 177,131 |
-| **Records Dropped** | 12,369 (6.53%) |
-| **Data Retention** | 93.47% |
-| **Kolom Original** | 22 |
-| **Kolom Step 5** | 26 |
-| **Kolom Step 6** | 13 (selected) |
-| **Kolom Step 7 (Final)** | 13 (encoded) |
-| **Waktu Eksekusi** | ~30 detik (all 7 steps) |
-| **Categorical Variables Encoded** | 9 |
-
-### Breakdown by Step
-
-| Step | Input | Output | Action |
-|------|-------|--------|--------|
-| 1 | 189,500 recs | 189,500 | Parse datetime |
-| 2 | 189,500 | 189,500 | Impute corridorName |
-| 3 | 189,500 | 189,500 | Impute corridorID |
-| 4 | 189,500 | 177,131 | Drop incomplete |
-| 5 | 177,131 | 177,131 | Add temporal features |
-| 6 | 177,131 (26 cols) | 177,131 (13 cols) | Drop unnecessary |
-| 7 | 177,131 (13 cols) | **177,131 (13 numeric)** | **Encode categorical** |
-
-## 📦 Dependencies
+### Quick Run
 
 ```r
-library(dplyr)
-library(lubridate)
-library(readr)
+# Dari project root (transportasi3/)
+Rscript data_preparation/run_all.r
 ```
 
-## ✅ Final Output
+### Output
 
-**Primary Output:** `tj180_encoded.csv` ⭐ **READY FOR MODELING**  
-**Intermediate:** `tj180_dropped.csv` (dari Step 6, untuk reference)  
-**Previous:** `tj180_cleaned.csv` (dari Step 5)  
-
-**📊 Final Dataset Characteristics:**
-- Records: 177,131 (93.47% dari raw data)
-- Columns: **13 numeric features** (fully encoded)
-- Status: Ready untuk GMM, clustering, dan modeling
-
-**13 Features Dalam Output:**
-
-| # | Feature | Type | Values/Range |
-|---|---------|------|--------------|
-| 1 | corridorID | Integer | 1-30+ |
-| 2 | corridorName_encoded | Integer | 1-30+ |
-| 3 | direction_encoded | Integer | 0-1 |
-| 4 | tapInStopsName_encoded | Integer | 1-200+ |
-| 5 | tapOutStopsName_encoded | Integer | 1-200+ |
-| 6 | payCardBank_encoded | Integer | 1-10 |
-| 7 | payCardSex_encoded | Binary | 0-1 |
-| 8 | payAmount | Integer | Rupiah amount |
-| 9 | hour_category_encoded | Ordinal | 1-4 |
-| 10 | weekday_encoded | Ordinal | 1-7 |
-| 11 | day_type_encoded | Binary | 0-1 |
-| 12 | trip_duration_min | Float | Minutes |
-
-**Data Quality Metrics:**
-- ✅ Complete transactions (100% tap-in + tap-out)
-- ✅ Missing values fixed: corridorName 99.5%, corridorID 99.6%
-- ✅ All categorical → numeric encoding
-- ✅ Temporal features extracted
-- ✅ No identifier columns (privacy safe)
-- ✅ Dimensionality optimized (13 features)
-- ✅ Zero missing values in final output
-
-**Ready For:**
-- ✅ GMM passenger segmentation
-- ✅ Clustering algorithms
-- ✅ Behavioral analysis
-- ✅ Any ML model requiring numeric input
+```
+########################################################################
+#  PIPELINE COMPLETED SUCCESSFULLY
+#  Total time: 14.4 seconds
+#  Final dataset: 162,719 records × 3 features
+#  Features: tapIn_hour, tapOut_hour, duration_minutes
+#
+#  Files:
+#    data_preparation/csv_outputs/   — semua CSV intermediate
+#    tj180_final.csv                 — GMM input (Z-scored)
+#    tj180_cleaned.csv               — Checkpoint Step 3
+#    artifacts/scaling_params.rds    — Z-score parameters
+#    artifacts/pipeline_metadata.txt — Pipeline metadata
+########################################################################
+```
 
 ---
 
-**Dibuat oleh:** Data Preparation Pipeline  
-**Terakhir diupdate:** 2026-02-19  
-**Version:** 7 Steps (Clean → Feature → Drop → Encode)
+## 8. Justifikasi Desain Metodologi
+
+### Mengapa Pendekatan Temporal Sederhana?
+
+1. **Relevansi Kontekstual**
+   - TransJakarta beroperasi 05:00–22:00, bukan 24 jam
+   - Tidak ada layanan di luar jam ini → discontinuity malam tidak relevan
+   - Representasi linear jam desimal cukup menangkap pola perjalanan
+
+2. **Menghindari Overfitting**
+   - Pipeline sebelumnya (v2.0) menggunakan 11 fitur: sin/cos jam, sin/cos hari, frequency tables, ordinal fare, binary gender
+   - Dengan 162,719 samples & 11 fitur → kompleksitas tinggi, risiko overfitting
+   - Metodologi v3.0: 3 fitur **temporal murni** → fokus pada pola *kapan* penumpang bepergian
+
+3. **Interpretabilitas GMM**
+   - Cluster dengan 3 fitur mudah diinterpretasi: "commute pagi", "arus tenggat", "perjalanan panjang"
+   - Cluster dengan 11 fitur mixed (sin/cos + frequency + ordinal) → hasil akan sulit dikomunikasikan ke stakeholder
+
+4. **Konsistensi dengan TransJakarta Operations**
+   - Perusahaan memikirkan pola dalam domain: "berapa banyak perjalanan jam 7-8?", "durasi rata-rata rute X?"
+   - Bukan domain sin/cos atau frequency normalization
+
+### Mengapa Z-Score (bukan Min-Max)?
+
+- **GMM assumption:** Fitur terdistribusi Gaussian dengan covariance matrix
+- **Z-score properties:** Mean-centered (μ=0), unit variance (σ=1) → optimal fitting untuk mixture model
+- **Min-Max properties:** Bounded [0,1] → bias covariance, suboptimal EM convergence
+
+### Mengapa Drop Durasi > 180 Menit?
+
+- **Context:** TransJakarta rute terjauh (Kota–Bandara) ≈ 90 menit
+- **Durasi > 180 menit:** Anomali data (lupa tap-out) atau error sistem
+- **Retention:** Hanya 1 record dropped (99.9% retained) → minimal information loss
+
+---
+
+## 9. Catatan untuk Thesis
+
+**Bagian ini sesuai untuk BAB III (Metodologi & Analisis Data) thesis:**
+
+- Section 1–2: Pengantar metodologi & diagram alur (untuk framework chapter)
+- Section 3: Tabel fitur final & spesifikasi (untuk data specification)
+- Section 4: Deskripsi langkah-langkah (untuk procedural methodology)
+- Section 5–6: Data quality & retention metrics (untuk quality assurance section)
+- Section 8: Justifikasi desain (untuk rationale / limitations chapter)
+
+---
+
+**Version:** 3.0  
+**Last Updated:** February 2026  
+**Status:** Production-ready for GMM clustering
