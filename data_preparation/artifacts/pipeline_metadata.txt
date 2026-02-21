@@ -1,31 +1,23 @@
-=== PIPELINE METADATA ===
-Version     : 3.0 (OPSI 1 — ENRICHED)
-Methodology : Simplified temporal feature pipeline
-Target Model: Gaussian Mixture Model (GMM)
-
+=== PIPELINE METADATA (REVISI) ===
+Version     : 4.0 (REVISED)
 Input       : tj180.csv
-Output      : step7.csv (enriched) + tj180_final.csv (GMM input)
 Records Raw : 189500
-Records Final: 162719
+Records Final: 167901
+Retention   : 88.6%
 
-STEP 7 Output (Enriched, 9 columns): step7.csv
-  Identifiers : transID, payCardID, corridorID, tapInDate
-  Raw Features: tapIn_hour, tapOut_hour, duration_minutes
-  Z-Scored   : tapIn_hour_z, tapOut_hour_z, duration_minutes_z
+Steps:
+  1. Parse datetime
+  2. Drop trip tidak lengkap (tap-out kosong)
+  3. Hitung durasi, filter 0-180 menit
+  4. Filter jam operasional 05-22
+  5. Feature engineering (is_weekend, is_commuter)
+  6. Save data bersih
+  7. Z-score normalisasi (kontinu), simpan input GMM
 
-GMM Input (3 Z-scored columns): tj180_final.csv
-  Features: tapIn_hour, tapOut_hour, duration_minutes
-  (these are Z-scored values for GMM clustering)
+GMM Features (5):
+  tapIn_hour (Z), tapOut_hour (Z), duration_minutes (Z)
+  is_weekend (0/1), is_commuter (0/1)
 
-Pipeline Steps:
-  Step 1 : Format datetime
-  Step 2 : Impute missing
-  Step 3 : Drop incomplete transactions
-  Step 4 : Feature selection (kolom waktu saja)
-  Step 5 : Decimal hour conversion + filter 05:00-22:00
-  Step 6 : Duration calculation & outlier removal
-  Step 7 : Z-score normalization + enriched output
+Created: 2026-02-20 13:20:16.724982
+R Version: 4.5.1
 
-Scaling     : Z-score (mean=0, sd=1)
-Created     : 2026-02-20 00:22:47
-R Version   :4.5.1

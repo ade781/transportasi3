@@ -41,15 +41,15 @@ cat(paste0(rep("-", 70), collapse = ""), "\n")
 
 # Step6 has raw values + identifiers
 step6 <- read_csv("data_preparation/csv_outputs/step6.csv", show_col_types = FALSE)
-# GMM dataset has cluster assignments
+# GMM dataset has cluster assignments + posterior probabilities (soft clustering)
 gmm_data <- read_csv("gmm/gmm_dataset.csv", show_col_types = FALSE)
 
 cat(sprintf("  step6      : %d rows x %d cols\n", nrow(step6), ncol(step6)))
 cat(sprintf("  gmm_dataset: %d rows x %d cols\n", nrow(gmm_data), ncol(gmm_data)))
 
-# Merge: ambil cluster labels dari GMM (hard assignment), raw values dari step6
-# New GMM dataset has soft clustering columns: cluster, max_prob, uncertainty, prob_cluster_1..N
-# We use the hard assignment (cluster) column for ARM discretization
+# Merge: ambil cluster labels dari GMM, raw values dari step6
+# GMM soft clustering: menggunakan hard assignment (argmax posterior)
+# untuk diskritisasi ARM, tapi posterior probs tetap tersedia
 stopifnot(nrow(step6) == nrow(gmm_data))
 
 merged <- step6 %>%

@@ -10,11 +10,18 @@
 #           Format: 162,719 rows x 3 cols (Z-scored)
 #
 # Output  :
-#   gmm_model.rds           '€” Fitted mclust model object
-#   pca_model.rds           '€” PCA model for visualization
-#   gmm_dataset.csv         '€” Data + cluster assignments
-#   gmm_clusters.txt        '€” Cluster summary statistics
-#   gmm_visualization.pdf   '€” Scatter plots + BIC curve + bar chart
+#   gmm_model.rds              -- Fitted mclust model object
+#   pca_model.rds              -- PCA model for visualization
+#   gmm_dataset.csv            -- Data + posterior probs + cluster
+#   gmm_posterior.csv           -- Full posterior probability matrix
+#   gmm_clusters.txt           -- Cluster summary statistics
+#   gmm_visualization.pdf      -- Scatter plots + BIC curve + bar chart
+#
+# CATATAN (Soft Clustering):
+#   GMM adalah SOFT clustering -- setiap observasi memiliki
+#   probabilitas posterior untuk SETIAP cluster, bukan hanya
+#   satu cluster assignment. File gmm_dataset.csv menyimpan
+#   semua probabilitas posterior + hard assignment (argmax).
 # ===================================================================
 
 library(readr)
@@ -165,43 +172,64 @@ for (k in seq_len(optimal_G)) {
 cat("\n")
 
 # ===================================================================
-# 6. Soft Clustering: Posterior Probabilities + Characteristics
+# 6. SOFT CLUSTERING -- Posterior Probabilities
 # ===================================================================
-cat("[6/8] SOFT CLUSTERING & CHARACTERISTICS\n")
+cat("[6/8] SOFT CLUSTERING (POSTERIOR PROBABILITIES)\n")
 cat(paste0(rep("-", 70), collapse = ""), "\n\n")
 
-# --- SOFT CLUSTERING ---
-# GMM is inherently a soft/probabilistic clustering method.
-# Each observation gets a probability of belonging to EACH cluster.
-# The posterior probability matrix (z) has shape: N x G
-#   z[i,k] = P(observation i belongs to cluster k | data)
-# Hard assignment = argmax of posterior probabilities
-
-posterior_probs <- gmm_fit$z  # N x G matrix of posterior probabilities
+# GMM = soft clustering: setiap observasi punya probabilitas
+# keanggotaan untuk SEMUA cluster (posterior probability)
+posterior_probs <- gmm_fit$z # matrix: N x G
 colnames(posterior_probs) <- paste0("prob_cluster_", seq_len(optimal_G))
 
-cat("  Posterior probability matrix dimensions:", nrow(posterior_probs), "x", ncol(posterior_probs), "\n")
-cat("  Each row sums to 1.0 (verified):",
-    all(abs(rowSums(posterior_probs) - 1) < 1e-6), "\n")
+cat(sprintf("  Posterior matrix: %d x %d\n", nrow(posterior_probs), ncol(posterior_probs)))
+cat(sprintf(
+  "  Row sums (should be 1.0): min=%.6f, max=%.6f\n",
+  min(rowSums(posterior_probs)), max(rowSums(posterior_probs))
+))
 
-# Max posterior probability (confidence of assignment)
-max_prob <- apply(posterior_probs, 1, max)
-cat(sprintf("  Max posterior prob: mean=%.4f, min=%.4f, median=%.4f\n",
-            mean(max_prob), min(max_prob), median(max_prob)))
-cat(sprintf("  Confident assignments (max_prob > 0.9): %d (%.1f%%)\n",
-            sum(max_prob > 0.9), sum(max_prob > 0.9)/length(max_prob)*100))
-cat(sprintf("  Uncertain assignments (max_prob < 0.5): %d (%.1f%%)\n\n",
-            sum(max_prob < 0.5), sum(max_prob < 0.5)/length(max_prob)*100))
+# Hard assignment = argmax of posterior (for interpretability)
+hard_cluster <- gmm_fit$classification
 
-# Build full dataset with: hard cluster + max_prob + all posterior probs + features
-data_with_cluster <- data %>%
-  mutate(
-    cluster = gmm_fit$classification,
-    max_prob = max_prob,
-    uncertainty = gmm_fit$uncertainty
-  ) %>%
-  bind_cols(as.data.frame(posterior_probs)) %>%
-  select(cluster, max_prob, uncertainty, starts_with("prob_cluster_"), everything())
+# Uncertainty = 1 - max(posterior) per row
+uncertainty <- gmm_fit$uncertainty
+
+cat(sprintf(
+  "  Uncertainty: mean=%.4f, median=%.4f, max=%.4f\n",
+  mean(uncertainty), median(uncertainty), max(uncertainty)
+))
+
+# Soft vs Hard comparison: how many obs have max_prob < 0.9?
+max_probs <- apply(posterior_probs, 1, max)
+cat(sprintf("\n  Distribusi kepercayaan assignment:\n"))
+cat(sprintf(
+  "    max_prob >= 0.99: %d (%.1f%%)\n",
+  sum(max_probs >= 0.99), sum(max_probs >= 0.99) / length(max_probs) * 100
+))
+cat(sprintf(
+  "    max_prob >= 0.90: %d (%.1f%%)\n",
+  sum(max_probs >= 0.90), sum(max_probs >= 0.90) / length(max_probs) * 100
+))
+cat(sprintf(
+  "    max_prob >= 0.70: %d (%.1f%%)\n",
+  sum(max_probs >= 0.70), sum(max_probs >= 0.70) / length(max_probs) * 100
+))
+cat(sprintf(
+  "    max_prob <  0.70: %d (%.1f%%)\n",
+  sum(max_probs < 0.70), sum(max_probs < 0.70) / length(max_probs) * 100
+))
+cat("\n")
+
+# Combine data + posteriors + hard assignment
+data_with_cluster <- cbind(
+  data,
+  as.data.frame(posterior_probs),
+  data.frame(
+    cluster = hard_cluster,
+    max_prob = max_probs,
+    uncertainty = uncertainty
+  )
+)
 
 for (k in seq_len(optimal_G)) {
   cd <- data_with_cluster %>% filter(cluster == k)
@@ -217,6 +245,10 @@ for (k in seq_len(optimal_G)) {
       feat, mean(vals), sd(vals), min(vals), max(vals)
     ))
   }
+  # Show avg posterior probability for this cluster's members
+  prob_col <- paste0("prob_cluster_", k)
+  avg_confidence <- mean(cd[[prob_col]])
+  cat(sprintf("    %-20s: %.4f\n", "avg_posterior_prob", avg_confidence))
   cat("\n")
 }
 
@@ -235,15 +267,23 @@ pca_model <- prcomp(features_mat, center = FALSE, scale. = FALSE)
 saveRDS(pca_model, "gmm/pca_model.rds")
 cat("  Saved: gmm/pca_model.rds\n")
 
-# 7c. Dataset with soft clustering (posterior probabilities)
+# 7c. Dataset with clusters + posterior probabilities (SOFT CLUSTERING)
 write_csv(data_with_cluster, "gmm/gmm_dataset.csv")
 cat(sprintf(
   "  Saved: gmm/gmm_dataset.csv (%d rows x %d cols)\n",
   nrow(data_with_cluster), ncol(data_with_cluster)
 ))
-cat("  Columns: cluster, max_prob, uncertainty, prob_cluster_1..N, features\n")
-cat("  >> Soft clustering: posterior probabilities for each cluster\n")
-cat("  >> Hard assignment = argmax(posterior_probs)\n")
+cat("    Kolom: 3 fitur Z-scored + 15 prob_cluster_* + cluster + max_prob + uncertainty\n")
+cat("    >>> INI ADALAH SOFT CLUSTERING: setiap baris punya probabilitas untuk SEMUA cluster\n")
+
+# 7c2. Posterior matrix only (for easy downstream use)
+posterior_df <- as.data.frame(posterior_probs)
+posterior_df$cluster <- hard_cluster
+write_csv(posterior_df, "gmm/gmm_posterior.csv")
+cat(sprintf(
+  "  Saved: gmm/gmm_posterior.csv (%d rows x %d cols)\n",
+  nrow(posterior_df), ncol(posterior_df)
+))
 
 # 7d. Text summary
 summary_lines <- c(
@@ -255,14 +295,21 @@ summary_lines <- c(
   sprintf("Log-likelihood: %.2f", gmm_fit$loglik),
   sprintf("Records: %d", nrow(data_with_cluster)),
   "",
-  "--- Soft Clustering Info ---",
-  "GMM outputs posterior probabilities P(cluster_k | x_i) for each observation.",
-  "The hard assignment (cluster column) = argmax of posterior probabilities.",
-  sprintf("Mean max posterior prob: %.4f", mean(max_prob)),
-  sprintf("Confident (max_prob > 0.9): %d (%.1f%%)",
-          sum(max_prob > 0.9), sum(max_prob > 0.9)/length(max_prob)*100),
-  sprintf("Uncertain (max_prob < 0.5): %d (%.1f%%)",
-          sum(max_prob < 0.5), sum(max_prob < 0.5)/length(max_prob)*100),
+  "--- SOFT CLUSTERING INFO ---",
+  "Setiap observasi memiliki posterior probability untuk SEMUA cluster.",
+  sprintf(
+    "Observasi dengan max_prob >= 0.99: %d (%.1f%%)",
+    sum(max_probs >= 0.99), sum(max_probs >= 0.99) / length(max_probs) * 100
+  ),
+  sprintf(
+    "Observasi dengan max_prob >= 0.90: %d (%.1f%%)",
+    sum(max_probs >= 0.90), sum(max_probs >= 0.90) / length(max_probs) * 100
+  ),
+  sprintf(
+    "Observasi dengan max_prob <  0.70: %d (%.1f%%)",
+    sum(max_probs < 0.70), sum(max_probs < 0.70) / length(max_probs) * 100
+  ),
+  sprintf("Mean uncertainty: %.4f", mean(uncertainty)),
   "",
   "--- Cluster Distribution ---",
   ""
@@ -478,7 +525,11 @@ cat(sprintf("  Features   : 3 (tapIn_hour, tapOut_hour, duration_minutes)\n\n"))
 cat("  Output Files:\n")
 cat("    gmm/gmm_model.rds           Model object\n")
 cat("    gmm/pca_model.rds           PCA projection model\n")
-cat("    gmm/gmm_dataset.csv         Data + cluster assignments\n")
+cat("    gmm/gmm_dataset.csv         Data + posteriors + cluster (SOFT)\n")
+cat("    gmm/gmm_posterior.csv       Posterior probabilities matrix\n")
 cat("    gmm/gmm_clusters.txt        Cluster summary\n")
 cat("    gmm/gmm_visualization.pdf   Visualizations (4 pages)\n\n")
+cat("  >>> GMM = SOFT CLUSTERING: Setiap baris di gmm_dataset.csv\n")
+cat("      punya prob_cluster_1..prob_cluster_15 (posterior probability)\n")
+cat("      cluster = argmax(posterior), max_prob = max(posterior)\n\n")
 cat(paste0(rep("=", 70), collapse = ""), "\n")
