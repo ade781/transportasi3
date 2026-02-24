@@ -1,230 +1,314 @@
-# GMM Analysis -- Gaussian Mixture Model
-## Segmentasi Pola Perjalanan Penumpang TransJakarta
+# GMM — Gaussian Mixture Model Clustering
 
-Modul clustering menggunakan **Gaussian Mixture Model (GMM)** untuk mengelompokkan 162.719 perjalanan TransJakarta ke dalam segmen-segmen pola mobilitas berdasarkan 3 fitur temporal.
+## Tujuan
 
----
-
-## 1. Tujuan
-
-Mengidentifikasi **pola mobilitas penumpang** secara unsupervised berdasarkan:
-- **Kapan** penumpang berangkat (tapIn_hour)
-- **Kapan** penumpang tiba (tapOut_hour)
-- **Berapa lama** perjalanan berlangsung (duration_minutes)
-
-Hasil segmentasi digunakan sebagai input untuk **Association Rule Mining (ARM)** pada tahap selanjutnya.
+Mengelompokkan penumpang TransJakarta berdasarkan pola perjalanan menggunakan
+**Gaussian Mixture Model (GMM)** — pendekatan *model-based clustering* yang
+memodelkan setiap cluster sebagai komponen distribusi Gaussian dalam campuran
+(mixture). Hasil akhir berupa K cluster dengan label semantik yang
+mencerminkan segmen perilaku penumpang.
 
 ---
 
-## 2. Diagram Alur GMM
+## Latar Belakang Metodologi
+
+### Mengapa GMM?
+
+| Metode     | Asumsi Cluster | Probabilitas? | Keterangan               |
+|------------|----------------|---------------|--------------------------|
+| K-Means    | Spherical      | ❌            | Sederhana, kaku          |
+| GMM        | Ellipsoidal    | ✅ Soft       | Fleksibel, probabilistik |
+| DBSCAN     | Bebas bentuk   | ❌            | Sensitif terhadap noise  |
+
+GMM dipilih karena:
+1. **Soft assignment** — setiap observasi memiliki probabilitas keanggotaan di
+   setiap cluster, bukan hanya label tunggal.
+2. **Fleksibilitas bentuk** — model VVV memungkinkan tiap Gaussian memiliki
+   volume, bentuk, dan orientasi berbeda.
+3. **Kriteria seleksi formal** — BIC (Bayesian Information Criterion) menghukum
+   kompleksitas model berlebih.
+
+### Koreksi: Fitur yang Digunakan
+
+Versi awal menggunakan 4 fitur (`z_tapIn_hour`, `z_duration_minutes`,
+`is_weekend`, `is_commuter`), menghasilkan BIC yang terus naik hingga K=15+
+(tidak ada elbow). Investigasi menunjukkan penyebabnya:
+
+- `is_weekend` dan `is_commuter` adalah variabel **biner (Bernoulli)**, bukan
+  Gaussian. Separasi biner selalu terlihat "lebih baik" seiring naiknya K.
+- Korelasi `is_weekend ↔ is_commuter` = −0.52 (kuat), menciptakan 2 cluster
+  artifisial.
+
+**Solusi:** Clustering hanya pada fitur **kontinu** berstandarisasi:
+- `z_tapIn_hour` (jam tap-in, z-score)
+- `z_duration_minutes` (durasi perjalanan, z-score)
+
+`is_weekend` dan `is_commuter` tetap digunakan pada tahap **profiling**.
+
+---
+
+## Struktur Pipeline
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                  INPUT: tj180_final.csv                          │
-│             162,719 rows x 3 cols (Z-scored)                     │
-│  ├─ tapIn_hour      (mean=0, sd=1)                              │
-│  ├─ tapOut_hour     (mean=0, sd=1)                              │
-│  └─ duration_minutes (mean=0, sd=1)                             │
-└─────────────────────────┬────────────────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────┐
-         │  STEP 1: Verifikasi Z-score         │
-         │  Cek mean~0, sd~1 tiap fitur        │
-         │  Cek NA values = 0                  │
-         └────────────────┬────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 2: BIC Computation (mclustBIC)        │
-         │                                             │
-         │  G range    : 2 -- 15 cluster               │
-         │  Model types: EII, VII, EEI, VVI            │
-         │  (diagonal covariance -- aman dari SVD)     │
-         │                                             │
-         │  Output: BIC matrix (14 x 4)                │
-         │  Evaluasi 56 kombinasi model                │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 3: Model Selection                    │
-         │                                             │
-         │  Ranking berdasarkan BIC tertinggi           │
-         │  (mclust convention: higher = better)       │
-         │                                             │
-         │  Best: VVI, G=15 (BIC = -253,578.8)        │
-         │  VVI = Variable volume, Variable shape,     │
-         │        Identity (axis-aligned) orientation  │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 4: Fit Best Model (Mclust)            │
-         │                                             │
-         │  Mclust(data, x = bic_result)               │
-         │  EM algorithm convergence                   │
-         │                                             │
-         │  Output: Fitted GMM object                  │
-         │  - parameters$mean (cluster centers)        │
-         │  - parameters$variance (covariance)         │
-         │  - classification (cluster assignments)     │
-         │  - parameters$pro (mixing proportions)      │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 5-6: Cluster Summary & Assignment      │
-         │                                             │
-         │  15 cluster teridentifikasi                 │
-         │  Setiap record mendapat label cluster       │
-         │  Analisis karakteristik per cluster          │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 7: Save Results                       │
-         │                                             │
-         │  gmm_model.rds    -- model object           │
-         │  pca_model.rds    -- PCA projection         │
-         │  gmm_dataset.csv  -- data + cluster label   │
-         │  gmm_clusters.txt -- ringkasan statistik    │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 8: Visualization (PDF 4 halaman)      │
-         │                                             │
-         │  Page 1: BIC curve per model type           │
-         │  Page 2: Scatter plots + bar chart          │
-         │  Page 3: PCA 2D projection                  │
-         │  Page 4: Cluster centers heatmap            │
-         └─────────────────────────────────────────────┘
+01_data_understanding.r   → Eksplorasi & validasi fitur
+02_gmm_fitting.r          → Fitting GMM K=2..10
+03_gmm_evaluation.r       → Seleksi K optimal (BIC + Silhouette + Entropy)
+04_gmm_assignment.r       → Penugasan cluster final
+05_gmm_profiling.r        → Profiling & pelabelan semantik
 ```
 
-### Diagram Model Selection
-
-```
-   Model Types Tested (Diagonal Covariance Only)
-   ─────────────────────────────────────────────
-
-   EII : Equal volume, Equal shape, Identity orientation
-         (spherical, same size)
-
-   VII : Variable volume, Equal shape, Identity orientation
-         (spherical, different sizes)
-
-   EEI : Equal volume, Equal shape, Identity orientation
-         (ellipsoidal axis-aligned, same shape)
-
-   VVI : Variable volume, Variable shape, Identity orientation
-         (ellipsoidal axis-aligned, different shapes)   ← TERPILIH
-
-   ┌─────────────────────────────────────────────────┐
-   │  Mengapa hanya diagonal models?                 │
-   │                                                 │
-   │  Non-diagonal models (VEE, EVE, VVE, EEE)      │
-   │  menyebabkan SVD error pada dataset ini         │
-   │  karena near-singular covariance matrices.      │
-   │  Diagonal models numerically stable dan         │
-   │  memberikan BIC yang baik.                      │
-   └─────────────────────────────────────────────────┘
+Jalankan semua sekaligus:
+```powershell
+Rscript gmm/run_all_gmm.r
 ```
 
 ---
 
-## 3. Metodologi GMM
+## Deskripsi Step-by-Step
 
-### 3.1 Gaussian Mixture Model
+### STEP 01 — Data Understanding
 
-GMM mengasumsikan data berasal dari campuran $K$ distribusi Gaussian:
+**File:** `01_data_understanding.r`
 
-$$p(x) = \sum_{k=1}^{K} \pi_k \cdot \mathcal{N}(x \mid \mu_k, \Sigma_k)$$
+Melakukan eksplorasi mendalam terhadap fitur sebelum clustering:
 
-dimana:
-- $\pi_k$ = mixing proportion (bobot cluster $k$)
-- $\mu_k$ = mean vector (pusat cluster)
-- $\Sigma_k$ = covariance matrix (bentuk cluster)
+| Analisis                          | Tujuan                                              |
+|-----------------------------------|-----------------------------------------------------|
+| Statistik deskriptif (mean, sd, skewness, kurtosis) | Memahami distribusi tiap fitur  |
+| Matriks korelasi Pearson          | Mendeteksi multikolinearitas antar fitur            |
+| Distribusi variabel biner         | Mengidentifikasi ketidakseimbangan kelas            |
+| Uji normalitas KS (n=2000)        | Memvalidasi asumsi Gaussian untuk tiap fitur        |
+| Keputusan pemilihan fitur         | Mendokumentasikan alasan inklusi/eksklusi fitur     |
 
-### 3.2 Estimasi Parameter (EM Algorithm)
-
-1. **E-step:** Hitung probabilitas posterior setiap data point terhadap setiap cluster
-2. **M-step:** Update parameter ($\pi_k, \mu_k, \Sigma_k$) berdasarkan posterior
-3. **Iterate** sampai konvergensi (log-likelihood stabil)
-
-### 3.3 Model Selection (BIC)
-
-$$BIC = 2 \cdot \ln(L) - p \cdot \ln(n)$$
-
-- $L$ = maximized likelihood
-- $p$ = jumlah parameter model
-- $n$ = jumlah data points
-- **Higher BIC = better** (mclust convention)
+**Output:**
+- `gmm/hasil/feature_stats.csv` — statistik deskriptif + skewness/kurtosis
+- `gmm/hasil/normality_test.csv` — hasil uji KS per fitur
 
 ---
 
-## 4. Hasil Clustering
+### STEP 02 — GMM Fitting
 
-### Distribusi Cluster (15 Cluster)
+**File:** `02_gmm_fitting.r`
 
-| Cluster | Records | % | tapIn (Z) | tapOut (Z) | Duration (Z) | Interpretasi |
-|---------|---------|---|-----------|------------|--------------|-------------|
-| 15 | 17,890 | 11.0% | +0.78 | +0.79 | +0.40 | Siang-sore, durasi sedang |
-| 2 | 13,913 | 8.6% | +1.21 | +1.20 | +0.37 | Sore hari, durasi sedang |
-| 10 | 13,518 | 8.3% | +0.98 | +0.94 | -0.08 | Siang, durasi pendek |
-| 9 | 13,484 | 8.3% | -1.03 | -1.07 | -0.98 | Pagi awal, durasi pendek |
-| 6 | 12,808 | 7.9% | +0.97 | +1.04 | +1.18 | Siang, durasi panjang |
-| 14 | 12,012 | 7.4% | -1.14 | -1.19 | -1.08 | Pagi, durasi pendek |
-| 4 | 11,431 | 7.0% | -1.28 | -1.32 | -1.11 | Pagi sangat awal, durasi pendek |
-| 7 | 10,116 | 6.2% | -1.05 | -0.93 | +0.86 | Pagi, durasi panjang |
-| 3 | 9,744 | 6.0% | -0.52 | -0.44 | +0.73 | Pagi-siang, durasi panjang |
-| 5 | 5,980 | 3.7% | +1.37 | +1.41 | +1.08 | Sore-malam, durasi panjang |
-| ... | ... | ... | ... | ... | ... | ... |
+Fitting GMM untuk setiap K dari 2 sampai 10, menggunakan 4 tipe model per K:
 
-### Pola Utama yang Teridentifikasi
+| Kode | Deskripsi                              | Volume | Bentuk | Orientasi |
+|------|----------------------------------------|--------|--------|-----------|
+| EII  | Spherical, volume & bentuk sama        | E      | I      | I         |
+| VII  | Spherical, volume berbeda              | V      | I      | I         |
+| EEE  | Ellipsoidal, semua parameter sama      | E      | E      | E         |
+| VVV  | Ellipsoidal, semua parameter berbeda   | V      | V      | V         |
 
-1. **Commuter Pagi (Cluster 4, 9, 14):** tapIn pagi awal, durasi pendek -- tipikal pekerja
-2. **Commuter Sore (Cluster 2, 10):** tapIn siang-sore, durasi pendek-sedang -- pulang kerja
-3. **Perjalanan Panjang (Cluster 5, 6, 7):** durasi tinggi -- rute jauh atau transit
-4. **Mid-day Traveler (Cluster 12, 15):** jam tengah hari, pola general
+Untuk setiap K, model dengan BIC tertinggi (paling tidak negatif) dipilih
+sebagai representasi K tersebut.
+
+**Parameter:**
+```r
+K_range     <- 2:10
+MODEL_NAMES <- c("EII", "VII", "EEE", "VVV")
+set.seed(42)
+```
+
+**Output:**
+- `gmm/hasil/bic_scores.csv` — BIC terbaik per K (9 baris)
+- `gmm/hasil/bic_all_models.csv` — semua kombinasi K × tipe model (36 baris)
+- `gmm/hasil/gmm_models.rds` — 9 model tersimpan (satu per K)
 
 ---
 
-## 5. Struktur File
+### STEP 03 — Evaluasi & Seleksi K Optimal
+
+**File:** `03_gmm_evaluation.r`
+
+Menggunakan **3 kriteria** untuk memilih K yang paling optimal:
+
+#### a. BIC (Bayesian Information Criterion)
+
+$$\text{BIC} = -2\ln\hat{L} + k \cdot \ln(n)$$
+
+$\Delta\text{BIC}$ = perbedaan BIC antar K yang berdekatan. Penurunan drastis
+kemudian melandai menandakan elbow.
+
+#### b. Silhouette Coefficient
+
+$$s(i) = \frac{b(i) - a(i)}{\max\{a(i), b(i)\}}$$
+
+Dihitung pada subsample n=5000 untuk efisiensi. Nilai mendekati 1.0 = cluster
+sangat terpisah.
+
+#### c. Classification Entropy
+
+$$H = -\frac{1}{n}\sum_{i=1}^{n} \sum_{k=1}^{K} z_{ik} \ln(z_{ik})$$
+
+Entropy rendah = penugasan cluster pasti (sedikit ambiguitas).
+
+#### Skor Komposit
+
+```
+composite = 0.40 × BIC_norm + 0.40 × silhouette_norm + 0.20 × (1 - entropy_norm)
+```
+
+K dengan skor komposit tertinggi dipilih sebagai K optimal.
+
+**Output:**
+- `gmm/hasil/evaluation_scores.csv` — semua metrik per K
+- `gmm/hasil/optimal_k.txt` — satu baris berisi K optimal
+
+---
+
+### STEP 04 — Penugasan Cluster
+
+**File:** `04_gmm_assignment.r`
+
+Menggunakan model K optimal untuk menetapkan cluster ke setiap observasi:
+
+1. Membaca `optimal_k.txt` dan mengekstrak model terbaik dari `gmm_models.rds`.
+2. Menampilkan **mixing proportions** (π) per komponen Gaussian.
+3. Menganalisis **soft assignment certainty** — persentase observasi dengan
+   probabilitas keanggotaan ≥ 0.90 dan < 0.60 (ambigus).
+
+**Output:**
+- `gmm/hasil/gmm_model.rds` — model final (K optimal)
+- `gmm/hasil/cluster_assignments.csv` — 168.132 baris × kolom cluster + fitur
+- `gmm/hasil/cluster_probabilities.csv` — probabilitas keanggotaan tiap cluster
+
+---
+
+### STEP 05 — Profiling & Pelabelan
+
+**File:** `05_gmm_profiling.r`
+
+Menggabungkan hasil clustering dengan data lengkap (`data_clean.csv`) untuk
+menghitung profil statistik **menggunakan semua fitur** (termasuk biner):
+
+| Kolom profil         | Deskripsi                              |
+|----------------------|----------------------------------------|
+| `n_obs`, `pct_obs`   | Ukuran cluster                         |
+| `mean_z_tapIn`       | Rata-rata z-score jam tap-in           |
+| `mean_z_duration`    | Rata-rata z-score durasi               |
+| `mean_tapIn_hour`    | Jam tap-in rata-rata (jam nyata)       |
+| `sd_tapIn_hour`      | Standar deviasi jam tap-in             |
+| `mean_duration_min`  | Durasi perjalanan rata-rata (menit)    |
+| `sd_duration_min`    | Standar deviasi durasi                 |
+| `pct_weekend`        | Persentase perjalanan akhir pekan      |
+| `pct_commuter`       | Persentase penumpang commuter          |
+| `mean_n_trips`       | Rata-rata jumlah trip per bulan        |
+| `mean_n_days_month`  | Rata-rata hari aktif per bulan         |
+| `top_corridor`       | Koridor paling sering                  |
+| `label`              | Label semantik cluster                 |
+
+**Logika pelabelan:**
+
+```
+pct_weekend ≥ 60           → "Penumpang Akhir Pekan"
+pct_commuter ≥ 75 & tapIn < 7.5  → "Commuter Pagi Dini"
+pct_commuter ≥ 75 & tapIn ≤ 10   → "Commuter Pagi"
+pct_commuter ≥ 75 & tapIn ≥ 15   → "Commuter Sore"
+pct_commuter ≥ 75 & lainnya      → "Commuter Siang"
+pct_commuter < 50 & tapIn ≤ 9    → "Penumpang Pagi Non-Reguler"
+...
+```
+
+**Output:**
+- `gmm/hasil/cluster_profiles.csv` — profil statistik per cluster
+- `gmm/hasil/cluster_labeled.csv` — 168.132 baris dengan kolom `cluster` + `label`
+
+---
+
+## Visualisasi
+
+| File                          | Output PNG                          | Deskripsi                               |
+|-------------------------------|-------------------------------------|-----------------------------------------|
+| `viz_distribution.r`          | `plot_feature_distributions.png`    | 6 panel distribusi fitur + korelasi     |
+| `viz_bic.r`                   | `plot_bic_curve.png`                | 4 panel: BIC, ΔBIC, silhouette, komposit|
+| `viz_silhouette.r`            | `plot_silhouette.png`               | Kurva + violin silhouette per cluster   |
+| `viz_cluster.r`               | `plot_cluster_scatter.png`          | 4 panel scatter + ellips + label        |
+| `viz_profil.r`                | `plot_cluster_profiles.png`         | Bar chart profil 4 metrik utama         |
+| `viz_heatmap.r`               | `plot_heatmap.png`                  | Heatmap karakteristik cluster           |
+
+Jalankan semua visualisasi:
+```powershell
+Set-Location "c:\...\transportasi3"  
+Get-ChildItem gmm/visualisasi/*.r | ForEach-Object { Rscript $_.FullName }
+```
+
+---
+
+## Struktur File
 
 ```
 gmm/
-├── gmm_analysis.r          <- Script utama (Rscript gmm/gmm_analysis.r)
-├── gmm_model.rds           <- Fitted mclust model object (~13MB)
-├── pca_model.rds           <- PCA projection model (~2.7MB)
-├── gmm_dataset.csv         <- 162,719 rows: cluster + 3 features
-├── gmm_clusters.txt        <- Ringkasan cluster (human-readable)
-├── gmm_visualization.pdf   <- 4 halaman visualisasi
-└── README.md               <- Dokumentasi ini
+├── 01_data_understanding.r     ← STEP 01
+├── 02_gmm_fitting.r            ← STEP 02
+├── 03_gmm_evaluation.r         ← STEP 03
+├── 04_gmm_assignment.r         ← STEP 04
+├── 05_gmm_profiling.r          ← STEP 05
+├── run_all_gmm.r               ← Jalankan semua step
+├── README.md                   ← Dokumentasi ini
+├── alur_penelitian.md          ← Diagram alur + tabel transformasi
+├── hasil/
+│   ├── feature_stats.csv       ← Output STEP 01
+│   ├── normality_test.csv      ← Output STEP 01
+│   ├── bic_scores.csv          ← Output STEP 02
+│   ├── bic_all_models.csv      ← Output STEP 02
+│   ├── gmm_models.rds          ← Output STEP 02
+│   ├── evaluation_scores.csv   ← Output STEP 03
+│   ├── optimal_k.txt           ← Output STEP 03 (K=3)
+│   ├── gmm_model.rds           ← Output STEP 04
+│   ├── cluster_assignments.csv ← Output STEP 04
+│   ├── cluster_probabilities.csv ← Output STEP 04
+│   ├── cluster_profiles.csv    ← Output STEP 05
+│   └── cluster_labeled.csv     ← Output STEP 05
+└── visualisasi/
+    ├── viz_distribution.r
+    ├── viz_bic.r
+    ├── viz_silhouette.r
+    ├── viz_cluster.r
+    ├── viz_profil.r
+    ├── viz_heatmap.r
+    └── *.png                   ← Plot hasil (6 file)
 ```
 
 ---
 
-## 6. Eksekusi
+## Hasil (K = 3)
 
-```bash
-# Dari project root (transportasi3/)
-Rscript gmm/gmm_analysis.r
+| Cluster | Label              | N Obs  | % | Jam Tap-In | Durasi  | % Commuter |
+|---------|--------------------|--------|---|------------|---------|------------|
+| 1       | Commuter Pagi Dini | 37.365 | 22.2% | 06:12 | 40 mnt | 96% |
+| 2       | Commuter Pagi      | 50.343 | 29.9% | 08:30 | 75 mnt | 80% |
+| 3       | Commuter Sore      | 80.424 | 47.8% | 18:00 | 83 mnt | 84% |
+
+**Interpretasi:**
+- **Commuter Pagi Dini (C1):** Penumpang sangat awal (~06:00), hampir seluruhnya
+  commuter (96%), durasi perjalanan relatif pendek (40 mnt).
+- **Commuter Pagi (C2):** Penumpang jam sibuk pagi (~08:30), mayoritas commuter
+  (80%), durasi lebih panjang (75 mnt) — kemungkinan rute lebih jauh.
+- **Commuter Sore (C3):** Penumpang perjalanan pulang (~18:00), cluster terbesar
+  (47.8%), durasi mirip C2 (83 mnt).
+
+---
+
+## Dependensi R
+
+```r
+library(mclust)        # GMM fitting dan BIC
+library(cluster)       # Silhouette coefficient
+library(dplyr)         # Manipulasi data
+library(readr)         # Baca/tulis CSV
+library(ggplot2)       # Visualisasi
+library(patchwork)     # Panel layout
+library(ggrepel)       # Label non-overlapping
+library(RColorBrewer)  # Palet warna
+library(reshape2)      # Melt data frame
+library(tidyr)         # Pivot tabel
+library(moments)       # Skewness & kurtosis
+library(hexbin)        # Hexbin scatter plot
 ```
 
-### Dependensi
-- R >= 4.5.1
-- Packages: `mclust`, `readr`, `dplyr`, `ggplot2`, `gridExtra`, `tidyr`
-
-### Prasyarat
-- File `tj180_final.csv` harus sudah ada di root (output dari data_preparation pipeline)
-- Jalankan `Rscript data_preparation/run_all.r` terlebih dahulu jika belum
-
----
-
-## 7. Catatan untuk Skripsi
-
-- **BAB III (Metodologi):** Diagram alur GMM, penjelasan BIC, EM algorithm
-- **BAB IV (Hasil):** Tabel distribusi cluster, interpretasi pola, visualisasi
-- **Justifikasi VVI model:** Cluster memiliki bentuk & ukuran berbeda -- sesuai ekspektasi pola mobilitas yang heterogen
-- **Justifikasi G=15:** BIC tertinggi; jumlah cluster cukup granular untuk menangkap variasi pola penumpang
-
----
-
-**Version:** 1.0
-**Last Updated:** February 2026
-**Input:** tj180_final.csv (output data_preparation pipeline)
-**Output:** gmm_dataset.csv (input untuk ARM analysis)
+Instalasi otomatis (jika ada yang belum terpasang):
+```r
+pkgs <- c("mclust","cluster","dplyr","readr","ggplot2","patchwork",
+          "ggrepel","RColorBrewer","reshape2","tidyr","moments","hexbin")
+install.packages(setdiff(pkgs, installed.packages()[,"Package"]))
+```

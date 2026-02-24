@@ -1,275 +1,206 @@
-# ARM Analysis -- Association Rule Mining (FP-Growth)
-## Analisis Pola Asosiasi Perjalanan Penumpang TransJakarta
+# ARM — Association Rule Mining
 
-Modul **Association Rule Mining (ARM)** menggunakan algoritma **FP-Growth** (via `eclat` + `ruleInduction`) untuk menemukan pola asosiasi antara atribut perjalanan penumpang TransJakarta dan segmen GMM.
+## Tujuan
 
----
-
-## 1. Tujuan
-
-Menemukan **pola asosiasi** (rules) yang menghubungkan:
-- **Waktu keberangkatan** (periode jam)
-- **Waktu kedatangan** (periode jam)
-- **Durasi perjalanan** (kategori)
-- **Tipe hari** (weekday/weekend)
-- **Segmen GMM** (cluster hasil clustering)
-
-Contoh rule: *"Jika penumpang berangkat Subuh (05-07) dengan durasi Lama (90-120m), maka termasuk Cluster 7"* (confidence=100%, lift=16.08)
+Menemukan **pola asosiasi rute** dalam perjalanan penumpang TransJakarta menggunakan
+algoritma **FP-Growth** (*Frequent Pattern Growth*). Setiap aturan asosiasi
+berbentuk `{rute A, rute B} → {rute C}`, yang mengungkapkan kombinasi koridor
+yang sering digunakan bersama oleh penumpang yang sama dalam satu hari.
 
 ---
 
-## 2. Diagram Alur ARM
+## Latar Belakang Metodologi
+
+### Apa itu Association Rule Mining?
+
+ARM menemukan hubungan antar item dalam sekumpulan transaksi. Dalam konteks
+TransJakarta:
+- **Item** = `corridorName` (nama koridor/rute)
+- **Transaksi** = semua koridor yang digunakan satu penumpang (`payCardID`)
+  dalam satu hari (`date`)
+- **Aturan** = `{Koridor A, B} → {Koridor C}` — penumpang yang menggunakan
+  koridor A & B cenderung juga menggunakan koridor C
+
+### Metrik Evaluasi
+
+| Metrik       | Rumus                                | Interpretasi                               |
+|--------------|--------------------------------------|--------------------------------------------|
+| **Support**  | P(A ∪ B)                            | Seberapa sering itemset muncul             |
+| **Confidence** | P(B\|A) = P(A ∪ B) / P(A)         | Seberapa andal aturan ini                  |
+| **Lift**     | Confidence / P(B)                   | Seberapa lebih baik dari asosiasi acak     |
+
+### Mengapa FP-Growth?
+
+FP-Growth lebih efisien dari Apriori untuk dataset besar karena:
+1. Hanya 2× scan database (bukan iteratif)
+2. Menggunakan struktur FP-Tree yang compact — tidak perlu generate candidate itemsets
+3. Cocok untuk data 168K trip dengan ratusan koridor unik
+
+---
+
+## Struktur Pipeline
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│  INPUT 1: data_preparation/csv_outputs/step6.csv                │
-│  162,719 rows x 7 cols (raw features + identifiers)             │
-│  ├── transID, payCardID, corridorID, tapInDate                  │
-│  └── tapIn_hour, tapOut_hour, duration_minutes                  │
-├──────────────────────────────────────────────────────────────────┤
-│  INPUT 2: gmm/gmm_dataset.csv                                  │
-│  162,719 rows x 4 cols (cluster assignments)                    │
-│  └── cluster (1-15)                                             │
-└─────────────────────────┬────────────────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 1: Merge Data                         │
-         │  Gabungkan step6 (raw) + cluster GMM        │
-         │  162,719 rows x 8 cols                      │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 2: Diskritisasi (Binning)             │
-         │                                             │
-         │  tapIn_hour  -> waktu_berangkat (6 bin)     │
-         │  tapOut_hour -> waktu_tiba (6 bin)          │
-         │  duration    -> kategori_durasi (5 bin)     │
-         │  tapInDate   -> tipe_hari (2 bin)           │
-         │  cluster     -> segmen_gmm (15 label)       │
-         │                                             │
-         │  Total items: 34                            │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 3: Konversi ke Transaksi              │
-         │                                             │
-         │  Format: 162,719 transactions x 34 items    │
-         │  Setiap transaksi = 5 items (1 per atribut) │
-         │  Objek: arules::transactions                │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 4: Mining Frequent Itemsets            │
-         │  (eclat -- equivalent to FP-Growth)         │
-         │                                             │
-         │  min_support  : 0.02 (2%)                   │
-         │  min_length   : 2 items                     │
-         │  max_length   : 4 items                     │
-         │                                             │
-         │  Result: 379 frequent itemsets              │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 5: Rule Induction                     │
-         │                                             │
-         │  min_confidence: 0.50 (50%)                 │
-         │  Redundant rules removed                    │
-         │                                             │
-         │  Result: 287 rules                          │
-         │  - Rules with lift > 1: 277                 │
-         │  - Lift range: 0.86 -- 21.79               │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 6: Save Results                       │
-         │                                             │
-         │  arm_transactions.rds  -- transaksi         │
-         │  arm_rules.rds         -- rules object      │
-         │  arm_rules.csv         -- rules tabel       │
-         │  arm_dataset.csv       -- data diskritisasi  │
-         │  arm_summary.txt       -- ringkasan         │
-         └────────────────┬────────────────────────────┘
-                          │
-         ┌────────────────▼────────────────────────────┐
-         │  STEP 7: Visualization (PDF 4 halaman)      │
-         │                                             │
-         │  Page 1: Support vs Confidence scatter      │
-         │  Page 2: Top 15 rules by lift (bar chart)   │
-         │  Page 3: Item frequency distribution        │
-         │  Page 4: Support vs Lift by rule length     │
-         └─────────────────────────────────────────────┘
+01_arm_dataset.r     → Membangun format transaksi
+02_arm_fpgrowth.r    → Mining rules dengan FP-Growth
+03_arm_analysis.r    → Analisis & ringkasan rules
 ```
 
-### Diagram Diskritisasi
-
-```
-  FITUR KONTINU             OPERASI              ITEM KATEGORIKAL
-  ──────────────────────────────────────────────────────────────────
-
-  tapIn_hour (5-22)   ──→  cut() 6 bin  ──→  waktu_berangkat=
-                               │               ├─ Subuh(05-07)     26.4%
-                               │               ├─ PagiRush(07-09)  16.4%
-                               │               ├─ Pagi(09-12)      10.0%
-                               │               ├─ Siang(12-15)      2.5%
-                               │               ├─ SoreRush(15-18)  26.6%
-                               │               └─ Malam(18-22)     18.1%
-
-  tapOut_hour (5-22)  ──→  cut() 6 bin  ──→  waktu_tiba=
-                               │               ├─ TibaSubuh(05-07)     13.3%
-                               │               ├─ TibaPagiRush(07-09)  19.9%
-                               │               ├─ TibaPagi(09-12)      18.4%
-                               │               ├─ TibaSiang(12-15)      2.9%
-                               │               ├─ TibaSoreRush(15-18)   7.8%
-                               │               └─ TibaMalam(18-22)     37.6%
-
-  duration_min (15-180) ──→  cut() 5 bin ──→  kategori_durasi=
-                               │               ├─ Singkat(<30m)      9.2%
-                               │               ├─ Sedang(30-60m)    31.6%
-                               │               ├─ Normal(60-90m)    30.4%
-                               │               ├─ Lama(90-120m)     28.6%
-                               │               └─ SangatLama(>120m)  0.3%
-
-  tapInDate           ──→  weekday()    ──→  tipe_hari=
-                               │               ├─ Weekday  90.0%
-                               │               └─ Weekend  10.0%
-
-  cluster (1-15)      ──→  paste0()     ──→  segmen_gmm=
-                                               ├─ Cluster_1  ... Cluster_15
-                                               └─ (15 label)
+Jalankan semua sekaligus:
+```powershell
+Rscript arm/run_all_arm.r
 ```
 
 ---
 
-## 3. Metodologi ARM
+## Deskripsi Step-by-Step
 
-### 3.1 FP-Growth Algorithm
+### STEP 01 — Pembangunan Dataset Transaksi
 
-FP-Growth (Frequent Pattern Growth) menemukan frequent itemsets **tanpa** candidate generation:
-1. **Build FP-Tree:** Kompres database transaksi menjadi tree structure
-2. **Mine patterns:** Extract frequent patterns dari FP-Tree secara recursive
-3. **Advantage:** Jauh lebih efisien dari Apriori untuk dataset besar
+**File:** `01_arm_dataset.r`
 
-> Dalam R, `eclat()` dari package `arules` menggunakan pendekatan **Equivalence Class Transformation** yang secara konseptual setara dengan FP-Growth (depth-first mining tanpa candidate generation).
+Mengonversi data perjalanan mentah ke format transaksi standar ARM:
 
-### 3.2 Association Rules
+```
+payCardID   | date       | corridorName (multiple per baris = 1 transaksi)
+------------|------------|---------------------------------------------
+ABC123      | 2023-01-02 | {Blok M - Kota, Ciledug - Blok M}
+ABC123      | 2023-01-03 | {Blok M - Kota}
+XYZ789      | 2023-01-02 | {Lebak Bulus - Harmoni, Tanah Abang - ...}
+```
 
-Sebuah rule $A \Rightarrow B$ dievaluasi dengan 3 metrik:
+**Aturan pembangunan transaksi:**
+- Satu transaksi = satu `payCardID` × satu `date`
+- Items = semua `corridorName` unik dalam transaksi tersebut
+- Transaksi dengan hanya 1 item dikecualikan (tidak bisa membentuk aturan)
 
-$$\text{Support}(A \Rightarrow B) = \frac{|A \cup B|}{N}$$
-
-$$\text{Confidence}(A \Rightarrow B) = \frac{|A \cup B|}{|A|}$$
-
-$$\text{Lift}(A \Rightarrow B) = \frac{\text{Confidence}(A \Rightarrow B)}{\text{Support}(B)}$$
-
-- **Support:** Seberapa sering rule muncul di dataset
-- **Confidence:** Seberapa sering rule benar (probabilitas kondisional)
-- **Lift > 1:** Item positively associated (muncul bersama lebih sering dari random)
-
-### 3.3 Parameter Mining
-
-| Parameter | Nilai | Justifikasi |
-|-----------|-------|-------------|
-| `min_support` | 0.02 (2%) | ~3,254 transaksi minimum; cukup representatif |
-| `min_confidence` | 0.50 (50%) | Rule harus benar minimal setengah kali |
-| `min_length` | 2 | Minimal 2 item per rule |
-| `max_length` | 4 | Menjaga interpretabilitas |
+**Output:**
+- `arm/hasil/arm_dataset.csv` — transaksi dalam format panjang (transID, item)
+- `arm/hasil/arm_transactions.rds` — objek `transactions` (package arules)
 
 ---
 
-## 4. Hasil ARM
+### STEP 02 — Mining Rules (FP-Growth)
 
-### Ringkasan
+**File:** `02_arm_fpgrowth.r`
 
-| Metrik | Nilai |
-|--------|-------|
-| Transactions | 162,719 |
-| Items | 34 |
-| Frequent Itemsets | 379 |
-| Total Rules | 287 |
-| Rules (lift > 1) | 277 |
-| Max Lift | 21.79 |
-| Max Confidence | 100% |
+Menjalankan algoritma FP-Growth dengan parameter:
 
-### Top 10 Rules (by Lift)
+| Parameter       | Nilai  | Keterangan                                            |
+|-----------------|--------|-------------------------------------------------------|
+| `MIN_SUPPORT`   | 0.0001 | Minimum frekuensi itemset (~10 dari 98.080 transaksi) |
+| `MIN_CONFIDENCE`| 0.20   | Minimum kepercayaan aturan                            |
+| `MIN_LIFT`      | 1.0    | Hanya aturan lebih baik dari acak                     |
+| `MAX_LEN`       | 5      | Maksimum panjang aturan (LHS + RHS)                   |
 
-| # | Rule | Support | Confidence | Lift |
-|---|------|---------|------------|------|
-| 1 | {Siang(12-15)} => {Cluster_12} | 0.025 | 1.000 | 21.79 |
-| 2 | {Cluster_12} => {Siang(12-15)} | 0.025 | 0.547 | 21.79 |
-| 3 | {Cluster_12} => {TibaSiang(12-15)} | 0.029 | 0.624 | 21.55 |
-| 4 | {TibaSiang(12-15)} => {Cluster_12} | 0.029 | 0.989 | 21.55 |
-| 5 | {Pagi(09-12),TibaPagi(09-12),Lama(90-120m)} => {Cluster_3} | 0.025 | 1.000 | 16.70 |
-| 6 | {TibaPagiRush(07-09),Lama(90-120m)} => {Cluster_7} | 0.033 | 1.000 | 16.09 |
-| 7 | {Subuh(05-07),Lama(90-120m),Weekday} => {Cluster_7} | 0.024 | 1.000 | 16.08 |
-| 8 | {Subuh(05-07),Lama(90-120m)} => {Cluster_7} | 0.027 | 1.000 | 16.08 |
-| 9 | {Pagi(09-12),Sedang(30-60m),Weekday} => {Cluster_1} | 0.020 | 0.834 | 16.04 |
-| 10 | {Pagi(09-12),Lama(90-120m),Weekday} => {Cluster_3} | 0.023 | 0.935 | 15.61 |
+FP-Growth diimplementasikan via package `arules` (fungsi `apriori` dengan
+parameter yang kompatibel).
 
-### Interpretasi Pola Utama
-
-1. **Cluster 12 = Segmen Siang Hari**
-   - Penumpang berangkat & tiba siang (12-15) hampir pasti Cluster 12
-   - Pola: traveler non-commuter, kegiatan tengah hari
-
-2. **Cluster 7 = Commuter Pagi Jarak Jauh**
-   - Berangkat Subuh (05-07), durasi Lama (90-120m)
-   - Confidence 100% -- sangat konsisten
-
-3. **Cluster 3 = Pagi Menengah Jarak Jauh**
-   - Berangkat Pagi (09-12), durasi Lama -- pekerja shift kedua
-
-4. **Cluster 1 = Pagi Menengah Jarak Dekat**
-   - Berangkat Pagi (09-12), durasi Sedang (30-60m) -- errand/non-commute
+**Output:**
+- `arm/hasil/arm_rules.rds` — semua rules yang ditemukan (objek `rules`)
 
 ---
 
-## 5. Struktur File
+### STEP 03 — Analisis Rules
+
+**File:** `03_arm_analysis.r`
+
+Menganalisis rules yang ditemukan dari 3 perspektif:
+
+| Analisis                     | Metrik                             | Tujuan                          |
+|------------------------------|------------------------------------|---------------------------------|
+| **Distribusi metrik**        | Support, confidence, lift          | Memahami kualitas rules secara umum |
+| **Top rules by lift**        | 10 rules dengan lift tertinggi     | Asosiasi terkuat (paling tidak terduga) |
+| **Top rules by support**     | 10 rules dengan support tertinggi  | Rute paling umum                |
+
+**Output:**
+- `arm/hasil/arm_top_lift.csv` — top-10 rules berdasarkan lift
+- `arm/hasil/arm_top_support.csv` — top-10 rules berdasarkan support
+- `arm/hasil/arm_summary.txt` — ringkasan statistik
+
+---
+
+## Visualisasi
+
+| File             | Output PNG                  | Deskripsi                                |
+|------------------|-----------------------------|------------------------------------------|
+| `viz_itemfreq.r` | `plot_item_frequency.png`   | 20 item (koridor) paling sering muncul   |
+| `viz_rules.r`    | `plot_rules_scatter.png`    | Scatter support × confidence, warna=lift |
+| `viz_network.r`  | `plot_rules_network.png`    | Graf jaringan 30 rules terbaik (lift)    |
+
+Jalankan semua visualisasi:
+```powershell
+Set-Location "c:\...\transportasi3"
+Get-ChildItem arm/visualisasi/*.r | ForEach-Object { Rscript $_.FullName }
+```
+
+---
+
+## Struktur File
 
 ```
 arm/
-├── arm_fpgrowth.r          <- Script utama (Rscript arm/arm_fpgrowth.r)
-├── arm_transactions.rds    <- Objek transaksi arules
-├── arm_rules.rds           <- Objek rules arules
-├── arm_rules.csv           <- 287 rules (tabel: rules, support, confidence, lift)
-├── arm_dataset.csv         <- 162,719 rows: raw + discretized + cluster
-├── arm_summary.txt         <- Ringkasan analisis (human-readable)
-├── arm_visualization.pdf   <- 4 halaman visualisasi
-└── README.md               <- Dokumentasi ini
+├── 01_arm_dataset.r         ← STEP 01: Membangun transaksi
+├── 02_arm_fpgrowth.r        ← STEP 02: FP-Growth mining
+├── 03_arm_analysis.r        ← STEP 03: Analisis hasil
+├── run_all_arm.r            ← Jalankan semua step
+├── README.md                ← Dokumentasi ini
+├── alur_penelitian.md       ← Diagram alur + tabel transformasi
+├── hasil/
+│   ├── arm_dataset.csv      ← Output STEP 01
+│   ├── arm_transactions.rds ← Output STEP 01
+│   ├── arm_rules.rds        ← Output STEP 02
+│   ├── arm_top_lift.csv     ← Output STEP 03
+│   ├── arm_top_support.csv  ← Output STEP 03
+│   └── arm_summary.txt      ← Output STEP 03
+└── visualisasi/
+    ├── viz_itemfreq.r
+    ├── viz_rules.r
+    ├── viz_network.r
+    ├── plot_item_frequency.png
+    ├── plot_rules_scatter.png
+    └── plot_rules_network.png
 ```
 
 ---
 
-## 6. Eksekusi
+## Hasil
 
-```bash
-# Dari project root (transportasi3/)
-Rscript arm/arm_fpgrowth.r
+### Statistik Rules
+
+| Metrik        | Min    | Median | Max     | Rata-rata |
+|---------------|--------|--------|---------|-----------|
+| Support       | 0.0001 | 0.0002 | 0.0006  | 0.0002    |
+| Confidence    | 0.20   | 0.931  | 1.000   | 0.853     |
+| Lift          | 171.7  | 165.9  | 296.3   | 181.0     |
+
+Total rules: **132 rules**
+
+### Interpretasi
+
+- **Lift rata-rata ~165** berarti asosiasi rute tersebut terjadi 165× lebih
+  sering dari yang diharapkan secara acak — menunjukkan pola yang sangat kuat.
+- **Confidence median 0.93** berarti 93% transaksi yang mengandung LHS juga
+  mengandung RHS.
+- Rules dengan support kecil (0.0001–0.0006) adalah wajar untuk data dengan
+  ratusan koridor unik — setiap kombinasi koridor spesifik memang jarang,
+  tetapi asosiasi di antaranya sangat kuat.
+
+---
+
+## Dependensi R
+
+```r
+library(arules)    # Transactions + association rules mining
+library(arulesViz) # Visualisasi rules (network, scatter)
+library(dplyr)     # Manipulasi data
+library(readr)     # Baca/tulis CSV
+library(tidyr)     # Pivot tabel
+library(ggplot2)   # Visualisasi
+library(igraph)    # Graf jaringan (untuk viz_network)
 ```
 
-### Dependensi
-- R >= 4.5.1
-- Packages: `readr`, `dplyr`, `arules`, `arulesViz`, `ggplot2`
-
-### Prasyarat
-1. Data preparation pipeline sudah dijalankan (`Rscript data_preparation/run_all.r`)
-2. GMM analysis sudah dijalankan (`Rscript gmm/gmm_analysis.r`)
-3. File yang dibutuhkan:
-   - `data_preparation/csv_outputs/step6.csv`
-   - `gmm/gmm_dataset.csv`
-
----
-
-## 7. Catatan untuk Skripsi
-
-- **BAB III (Metodologi):** Diagram alur ARM, penjelasan FP-Growth, skema diskritisasi
-- **BAB IV (Hasil):** Tabel rules, interpretasi pola, metrik evaluasi
-- **Koneksi GMM-ARM:** Cluster GMM menjadi salah satu item dalam transaksi ARM, sehingga rules mengungkap **mengapa** penumpang masuk cluster tertentu
-- **Justifikasi min_support=2%:** Dataset besar (162K), support 2% = ~3,254 transaksi -- sudah representatif secara statistik
-- **eclat vs Apriori:** eclat (depth-first) lebih efisien untuk dataset besar; secara konseptual setara dengan FP-Growth
-
----
-
-**Version:** 1.0
-**Last Updated:** February 2026
-**Input:** step6.csv + gmm_dataset.csv
-**Output:** 287 association rules dengan lift hingga 21.79
+Instalasi:
+```r
+install.packages(c("arules","arulesViz","dplyr","readr","tidyr","ggplot2","igraph"))
+```

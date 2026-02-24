@@ -1,74 +1,113 @@
 # ====================================================================
 # .gitignore — TransJakarta Trip Pattern Analysis
 # ====================================================================
+# A research project analyzing TransJakarta trip patterns using:
+# - Data Preparation: cleaning, normalization, feature engineering  
+# - Gaussian Mixture Model (GMM): clustering analysis
+# - Association Rule Mining (ARM): frequent pattern discovery
 
-# --- DATA FILES (Large) ---
+# ====================================================================
+# OUTPUT & GENERATED FILES (DO NOT TRACK)
+# ====================================================================
+
+# --- Large CSV Data Files ---
 *.csv
 *.rds
 *.RDS
 *.RData
 *.rda
+*.Rout
 
-# --- ROOT LEVEL FILES ---
-tj180*.csv
+# --- Root Level Data Files (Source Data - Too Large) ---
+tj180.csv
+tj180_final.csv
 
-# --- DATA PREPARATION ---
+# --- Data Preparation Outputs ---
 data_preparation/csv_outputs/
+data_preparation/intermediate/
 data_preparation/artifacts/
 
-# --- GMM ANALYSIS ---
-gmm/gmm_*.csv
+# --- GMM Analysis Outputs ---
+gmm/hasil/
+gmm/*.csv
 gmm/*.rds
 gmm/*.RDS
 gmm/*.pdf
+gmm/*.txt
 
-# --- ARM ANALYSIS ---
-arm/arm_*.csv
-arm/arm_*.rds
-arm/arm_*.RDS
+# --- ARM Analysis Outputs ---
+arm/hasil/
+arm/*.csv
+arm/*.rds
+arm/*.RDS
 arm/*.pdf
 arm/*.txt
 
-# --- VISUALIZATION ---
-visualisasi/*/*.csv
-visualisasi/*/*.pdf
-visualisasi/*/*.png
-visualisasi/*/*.jpg
+# --- Visualization Output Files ---
+arm/visualisasi/*.png
+arm/visualisasi/*.jpg
+arm/visualisasi/*.pdf
+arm/visualisasi/*.html
+gmm/visualisasi/*.png
+gmm/visualisasi/*.jpg
+gmm/visualisasi/*.pdf
+gmm/visualisasi/*.html
+visualisasi/*.png
+visualisasi/*.jpg
+visualisasi/*.pdf
+visualisasi/*.html
 
-# --- R TEMPORARY FILES ---
+# --- Generated R Markdown Files & Caches ---
+*_files/
+*_cache/
+*.knit.md
+*.utf8.md
+
+# ====================================================================
+# SYSTEM & TEMPORARY FILES
+# ====================================================================
+
+# --- R Session Files ---
 .Rhistory
 .Rapp.history
 .Rproj.user/
 *.Rproj
 .RData
 .Ruserdata
+Rplots.pdf
 
-# --- IDE & EDITOR ---
+# --- IDE & Editor Settings ---
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
+
+# --- OS Files ---
 .DS_Store
 Thumbs.db
-
-# --- OS FILES ---
 .Thumbs.db
 .directory
+*.lnk
 
-# --- TEMP & LOG ---
+# --- Temporary & Log Files ---
 *.log
 *.tmp
+*.temp
 temp/
 tmp/
+.cache/
 
-# --- PYTHON (if applicable) ---
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
+# --- Node & Package Managers (if used) ---
+node_modules/
+package-lock.json
+yarn.lock
 
-# --- KEEP THESE (R Scripts) ---
+# ====================================================================
+# FILES TO KEEP IN REPOSITORY
+# ====================================================================
+# Track all R scripts and documentation
 !*.r
 !*.R
+!*.md
+!.gitignore
